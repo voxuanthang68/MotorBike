@@ -4,6 +4,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, CCCD_LENGTH, GPLX_LENGTH, sanitizePhoneInput, sanitizeCccdInput, sanitizeGplxInput, displayCleanInt, parseCleanInt } from '@/lib/phone';
 import VietQrPaymentBox, { QrSessionData } from '@/components/payment/VietQrPaymentBox';
 import HandoverProtocolModal from '@/components/booking/HandoverProtocolModal';
 import { handleImageError, PHOTO_IMAGE_FALLBACK, resolveMediaUrl } from '@/lib/media';
@@ -906,10 +907,19 @@ export default function VehicleBookingSchedulePage() {
   };
 
   return (
-    <div style={{ padding: '24px 32px', background: '#f8fafc', minHeight: '100vh', color: '#0f172a' }}>
+    <div
+      style={{
+        padding: '18px 28px',
+        background: '#f8fafc',
+        color: '#0f172a',
+        ...(viewMode === 'list'
+          ? { height: 'calc(100vh - 58px)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+          : { minHeight: '100vh' }),
+      }}
+    >
       
       {/* 1. Header with Tab Switcher */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px', flexWrap: 'wrap', gap: '16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '12px', flexShrink: 0 }}>
         <div>
           <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a', margin: 0, letterSpacing: '-0.3px' }}>
             {viewMode === 'list' ? 'Quản lý đặt xe & Duyệt đơn' : 'Lịch đặt xe (Timeline)'}
@@ -998,10 +1008,10 @@ export default function VehicleBookingSchedulePage() {
           VIEW MODE 1: BOOKING MANAGEMENT & WORKFLOW LIST
           ======================================================== */}
       {viewMode === 'list' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, minHeight: 0, overflow: 'hidden' }}>
           
           {/* Workflow Steps Indicator Card */}
-          <div style={{ background: '#ffffff', padding: '14px 20px', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', fontSize: '12.5px' }}>
+          <div style={{ flexShrink: 0, background: '#ffffff', padding: '11px 18px', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', fontSize: '12.5px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, color: '#b45309' }}>
               <div style={{ width: '22px', height: '22px', borderRadius: '9999px', background: '#fef3c7', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>1</div>
               <span>Khách đặt xe &rarr; Chờ duyệt</span>
@@ -1024,7 +1034,7 @@ export default function VehicleBookingSchedulePage() {
           </div>
 
           {/* Status Quick Filters */}
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <div style={{ flexShrink: 0, display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {[
               { id: 'all', label: 'Tất cả đơn', count: allBookings.length, bg: '#ffffff', color: '#0f172a' },
               { id: 'pending', label: '1. Chờ duyệt', count: allBookings.filter((b: any) => b.status === 'pending').length, bg: '#fef3c7', color: '#b45309' },
@@ -1059,7 +1069,7 @@ export default function VehicleBookingSchedulePage() {
           </div>
 
           {/* Search Bar for Bookings List */}
-          <div style={{ background: '#ffffff', padding: '14px 18px', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', gap: '12px' }}>
+          <div style={{ flexShrink: 0, background: '#ffffff', padding: '10px 14px', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', gap: '12px' }}>
             <div style={{ position: 'relative', flex: 1 }}>
               <Search style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', width: '16px', height: '16px', color: '#94a3b8' }} />
               <input
@@ -1072,27 +1082,25 @@ export default function VehicleBookingSchedulePage() {
             </div>
           </div>
 
-          {/* Bookings Table */}
-          <div style={{ background: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
-                <thead>
-                  <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontSize: '12px', fontWeight: 700 }}>
-                    <th style={{ padding: '14px 12px', textAlign: 'center', width: '52px' }}>STT</th>
-                    <th style={{ padding: '14px 18px' }}>Mã đặt xe</th>
-                    <th style={{ padding: '14px 18px' }}>Khách hàng</th>
-                    <th style={{ padding: '14px 18px' }}>Xe thuê</th>
-                    <th style={{ padding: '14px 18px' }}>Thời gian</th>
-                    <th style={{ padding: '14px 18px', textAlign: 'right' }}>Tổng tiền & Cọc</th>
-                    <th style={{ padding: '14px 18px', textAlign: 'center' }}>Trạng thái</th>
-                    <th style={{ padding: '14px 18px', textAlign: 'center' }}>Hợp đồng & Biên bản</th>
-                    <th style={{ padding: '14px 18px', textAlign: 'right' }}>Thao tác nghiệp vụ</th>
+          {/* Bookings Table - Only table body scrolls vertically */}
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
+                <thead style={{ position: 'sticky', top: 0, zIndex: 10 }}>
+                  <tr style={{ background: '#f8fafc', boxShadow: 'inset 0 -1px 0 #e2e8f0', color: '#475569', fontSize: '11.5px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    <th style={{ padding: '11px 12px' }}>Mã đơn &amp; Thời gian</th>
+                    <th style={{ padding: '11px 10px' }}>Khách hàng</th>
+                    <th style={{ padding: '11px 10px' }}>Xe thuê</th>
+                    <th style={{ padding: '11px 10px', textAlign: 'right' }}>Tổng tiền &amp; Cọc</th>
+                    <th style={{ padding: '11px 10px', textAlign: 'center' }}>Trạng thái</th>
+                    <th style={{ padding: '11px 10px', textAlign: 'center' }}>Hợp đồng</th>
+                    <th style={{ padding: '11px 12px', textAlign: 'right' }}>Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
                   {displayedBookingsList.length === 0 ? (
                     <tr>
-                      <td colSpan={9} style={{ padding: '50px 20px', textAlign: 'center', color: '#64748b' }}>
+                      <td colSpan={7} style={{ padding: '50px 20px', textAlign: 'center', color: '#64748b' }}>
                         <FileText style={{ width: '36px', height: '36px', color: '#cbd5e1', margin: '0 auto 8px' }} />
                         <div>Không có đơn đặt xe nào.</div>
                       </td>
@@ -1112,95 +1120,86 @@ export default function VehicleBookingSchedulePage() {
                           onMouseEnter={(e) => (e.currentTarget.style.background = '#f8fafc')}
                           onMouseLeave={(e) => (e.currentTarget.style.background = '#ffffff')}
                         >
-                          {/* STT */}
-                          <td style={{ padding: '14px 12px', verticalAlign: 'top', textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
-                            {idx + 1}
-                          </td>
-
-                          {/* Mã đơn */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top' }}>
-                            <div style={{ fontWeight: 800, color: '#0f172a' }}>
-                              {booking.bookingCode || `BK-${booking._id.slice(-4).toUpperCase()}`}
+                          {/* Mã đơn & Thời gian */}
+                          <td style={{ padding: '11px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '12.5px' }}>
+                                {booking.bookingCode || `BK-${booking._id.slice(-4).toUpperCase()}`}
+                              </span>
+                              <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '4px', background: '#f1f5f9', color: '#64748b' }}>
+                                {booking.bookingSource === 'walk_in' ? 'Quầy' : 'Online'}
+                              </span>
                             </div>
-                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                              {booking.bookingSource === 'walk_in' ? 'Tại quầy' : 'Trực tuyến'}
+                            <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px', fontWeight: 600 }}>
+                              {new Date(booking.startDate).toLocaleDateString('vi-VN')} &rarr; {new Date(booking.endDate).toLocaleDateString('vi-VN')} ({booking.totalDays || 1} ngày)
                             </div>
                           </td>
 
                           {/* Khách hàng */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top' }}>
-                            <div style={{ fontWeight: 800, color: '#0f172a' }}>
+                          <td style={{ padding: '11px 10px', verticalAlign: 'middle' }}>
+                            <div style={{ fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
                               {booking.customer?.fullName || 'Khách lẻ'}
                             </div>
-                            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                            <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', whiteSpace: 'nowrap' }}>
                               {booking.customer?.phone || '---'}
                             </div>
                             {booking.customer?.cccd && (
-                              <div style={{ fontSize: '11px', color: '#94a3b8' }}>CCCD: {booking.customer.cccd}</div>
+                              <div style={{ fontSize: '10.5px', color: '#94a3b8', whiteSpace: 'nowrap' }}>CCCD: {booking.customer.cccd}</div>
                             )}
                           </td>
 
                           {/* Xe thuê */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top' }}>
-                            <div style={{ fontWeight: 800, color: '#0f172a' }}>
+                          <td style={{ padding: '11px 10px', verticalAlign: 'middle' }}>
+                            <div style={{ fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap', fontSize: '12.5px' }}>
                               {booking.vehicle?.licensePlate || 'Chưa gán xe'}
                             </div>
-                            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                            <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={booking.vehicle?.name || ''}>
                               {booking.vehicle?.name || '---'}
                             </div>
                           </td>
 
-                          {/* Thời gian */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top' }}>
-                            <div>
-                              {new Date(booking.startDate).toLocaleDateString('vi-VN')} &rarr;{' '}
-                              {new Date(booking.endDate).toLocaleDateString('vi-VN')}
-                            </div>
-                            <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-                              ({booking.totalDays || 1} ngày)
-                            </div>
-                          </td>
-
                           {/* Tổng tiền & Cọc */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'right' }}>
-                            <div style={{ fontWeight: 800, color: '#0f172a' }}>
+                          <td style={{ padding: '11px 10px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '12.5px' }}>
                               {Number(booking.finalPrice || booking.totalPrice || 0).toLocaleString('vi-VN')} đ
                             </div>
-                            <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
                               Cọc: {Number(booking.deposit || 0).toLocaleString('vi-VN')} đ
                             </div>
                           </td>
 
                           {/* Trạng thái */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'center' }}>
-                            {isPending ? (
-                              <span style={{ padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, background: '#fef3c7', color: '#b45309' }}>
-                                Chờ duyệt đơn
-                              </span>
-                            ) : isConfirmed ? (
-                              <span style={{ padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, background: '#eff6ff', color: '#1d4ed8' }}>
-                                Đã duyệt (Chờ giao xe)
-                              </span>
-                            ) : isActive ? (
-                              <span style={{ padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, background: '#dcfce7', color: '#15803d' }}>
-                                Đang thuê
-                              </span>
-                            ) : isCompleted ? (
-                              <span style={{ padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, background: '#f1f5f9', color: '#475569' }}>
-                                Hoàn tất
-                              </span>
-                            ) : (
-                              <span style={{ padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, background: '#fee2e2', color: '#dc2626' }}>
-                                Đã hủy
-                              </span>
-                            )}
-                            <div style={{ marginTop: '5px' }}>
+                          <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px' }}>
+                              {isPending ? (
+                                <span style={{ display: 'inline-flex', padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#fef3c7', color: '#b45309', whiteSpace: 'nowrap' }}>
+                                  Chờ duyệt
+                                </span>
+                              ) : isConfirmed ? (
+                                <span style={{ display: 'inline-flex', padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#eff6ff', color: '#1d4ed8', whiteSpace: 'nowrap' }}>
+                                  Chờ giao xe
+                                </span>
+                              ) : isActive ? (
+                                <span style={{ display: 'inline-flex', padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#dcfce7', color: '#15803d', whiteSpace: 'nowrap' }}>
+                                  Đang thuê
+                                </span>
+                              ) : isCompleted ? (
+                                <span style={{ display: 'inline-flex', padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#f1f5f9', color: '#475569', whiteSpace: 'nowrap' }}>
+                                  Hoàn tất
+                                </span>
+                              ) : (
+                                <span style={{ display: 'inline-flex', padding: '3px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#fee2e2', color: '#dc2626', whiteSpace: 'nowrap' }}>
+                                  Đã hủy
+                                </span>
+                              )}
                               <span
                                 style={{
-                                  padding: '2px 8px',
+                                  display: 'inline-flex',
+                                  padding: '2px 9px',
                                   borderRadius: '9999px',
                                   fontSize: '10.5px',
                                   fontWeight: 700,
+                                  whiteSpace: 'nowrap',
                                   background:
                                     booking.paymentStatus === 'fully_paid'
                                       ? '#dcfce7'
@@ -1225,55 +1224,77 @@ export default function VehicleBookingSchedulePage() {
                           </td>
 
                           {/* Hợp đồng & Biên bản */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'center' }}>
+                          <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'center', whiteSpace: 'nowrap' }}>
                             {hasContract ? (
-                              <div>
-                                <span style={{ padding: '3px 8px', borderRadius: '4px', background: '#dcfce7', color: '#15803d', fontSize: '11px', fontWeight: 700 }}>
-                                  Đã tạo HĐ
-                                </span>
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
                                 <button
                                   type="button"
                                   onClick={() => handleOpenContractModal(booking)}
-                                  style={{ display: 'block', margin: '4px auto 0', background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', cursor: 'pointer', fontWeight: 700, textDecoration: 'underline' }}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '4px 10px',
+                                    borderRadius: '8px',
+                                    border: '1px solid #bbf7d0',
+                                    background: '#f0fdf4',
+                                    color: '#15803d',
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                  }}
                                 >
-                                  Xem HĐ ({booking.contractCode || 'Chi tiết'})
+                                  ✓ {booking.contractCode || 'Đã tạo HĐ'}
                                 </button>
                                 {(booking.checkInImages?.length > 0 || booking.checkInSignature) && (
                                   <button
                                     type="button"
                                     onClick={() => setViewHandoverImagesModal(booking)}
-                                    style={{ display: 'block', margin: '4px auto 0', background: 'none', border: 'none', color: '#1d4ed8', fontSize: '11px', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline' }}
+                                    style={{
+                                      padding: '2px 8px',
+                                      borderRadius: '6px',
+                                      border: '1px solid #bfdbfe',
+                                      background: '#eff6ff',
+                                      color: '#1d4ed8',
+                                      fontSize: '10.5px',
+                                      cursor: 'pointer',
+                                      fontWeight: 700,
+                                      whiteSpace: 'nowrap',
+                                    }}
                                   >
-                                    Xem ảnh bàn giao
+                                    Ảnh bàn giao
                                   </button>
                                 )}
                               </div>
                             ) : isPending ? (
-                              <span style={{ fontSize: '11px', color: '#b45309', fontStyle: 'italic' }}>
-                                Chờ duyệt trước khi tạo HĐ
+                              <span style={{ display: 'inline-flex', padding: '3px 8px', borderRadius: '6px', background: '#fffbeb', color: '#b45309', fontSize: '11px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                Chờ duyệt đơn
                               </span>
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => handleOpenContractModal(booking)}
                                 style={{
-                                  background: 'none',
-                                  border: 'none',
-                                  color: '#2563eb',
+                                  padding: '4px 10px',
+                                  borderRadius: '8px',
+                                  border: '1px solid #bfdbfe',
+                                  background: '#eff6ff',
+                                  color: '#1d4ed8',
                                   fontSize: '11.5px',
                                   cursor: 'pointer',
-                                  fontWeight: 600,
-                                  textDecoration: 'underline'
+                                  fontWeight: 700,
+                                  whiteSpace: 'nowrap',
                                 }}
                               >
-                                Chưa lập HĐ (Bấm tạo)
+                                + Lập hợp đồng
                               </button>
                             )}
                           </td>
 
                           {/* Thao tác nghiệp vụ chuẩn quy trình */}
-                          <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', fontSize: '12px', fontWeight: 700 }}>
+                          <td style={{ padding: '11px 12px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center', fontSize: '11.5px', fontWeight: 700 }}>
                               
                               {/* NÚT TẠO MÃ VIETQR THEO ĐÚNG SỐ TIỀN ĐẶT XE (GỒM PHỤ KIỆN) */}
                               <button
@@ -1283,15 +1304,15 @@ export default function VehicleBookingSchedulePage() {
                                   setBookingQrModal(booking);
                                 }}
                                 style={{
-                                  padding: '6px 10px',
-                                  borderRadius: '4px',
+                                  padding: '5px 8px',
+                                  borderRadius: '6px',
                                   background: '#ecfdf5',
                                   color: '#047857',
                                   border: '1px solid #a7f3d0',
                                   cursor: 'pointer',
                                   display: 'inline-flex',
                                   alignItems: 'center',
-                                  gap: '4px',
+                                  gap: '3px',
                                 }}
                                 title="Mã VietQR theo đúng số tiền đặt xe (gồm phụ kiện)"
                               >
@@ -1305,8 +1326,8 @@ export default function VehicleBookingSchedulePage() {
                                     type="button"
                                     onClick={() => setApproveSignModal(booking)}
                                     style={{
-                                      padding: '6px 12px',
-                                      borderRadius: '4px',
+                                      padding: '5px 10px',
+                                      borderRadius: '6px',
                                       background: '#059669',
                                       color: '#ffffff',
                                       border: 'none',
@@ -1317,7 +1338,7 @@ export default function VehicleBookingSchedulePage() {
                                     }}
                                   >
                                     <Check style={{ width: '13px', height: '13px' }} />
-                                    <span>Duyệt & Ký số</span>
+                                    <span>Duyệt &amp; Ký</span>
                                   </button>
 
                                   <button
@@ -1327,8 +1348,8 @@ export default function VehicleBookingSchedulePage() {
                                       if (reason !== null) rejectBookingMutation.mutate({ bookingId: booking._id, reason });
                                     }}
                                     style={{
-                                      padding: '6px 10px',
-                                      borderRadius: '4px',
+                                      padding: '5px 8px',
+                                      borderRadius: '6px',
                                       background: '#ffffff',
                                       color: '#dc2626',
                                       border: '1px solid #fca5a5',
@@ -1346,8 +1367,8 @@ export default function VehicleBookingSchedulePage() {
                                   type="button"
                                   onClick={() => handleOpenContractModal(booking)}
                                   style={{
-                                    padding: '6px 12px',
-                                    borderRadius: '4px',
+                                    padding: '5px 10px',
+                                    borderRadius: '6px',
                                     background: '#2563eb',
                                     color: '#ffffff',
                                     border: 'none',
@@ -1359,29 +1380,6 @@ export default function VehicleBookingSchedulePage() {
                                 >
                                   <FileText style={{ width: '13px', height: '13px' }} />
                                   <span>Tạo HĐ</span>
-                                </button>
-                              )}
-
-                              {/* XEM HỢP ĐỒNG (Khi đã có HĐ) */}
-                              {hasContract && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenContractModal(booking)}
-                                  style={{
-                                    padding: '6px 10px',
-                                    borderRadius: '4px',
-                                    background: '#eff6ff',
-                                    color: '#2563eb',
-                                    border: '1px solid #bfdbfe',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '4px'
-                                  }}
-                                  title="Xem toàn bộ hợp đồng & chữ ký 2 bên"
-                                >
-                                  <FileText style={{ width: '13px', height: '13px' }} />
-                                  <span>Xem HĐ</span>
                                 </button>
                               )}
 
@@ -1404,8 +1402,8 @@ export default function VehicleBookingSchedulePage() {
                                     });
                                   }}
                                   style={{
-                                    padding: '6px 12px',
-                                    borderRadius: '4px',
+                                    padding: '5px 10px',
+                                    borderRadius: '6px',
                                     background: '#059669',
                                     color: '#ffffff',
                                     border: 'none',
@@ -1414,9 +1412,10 @@ export default function VehicleBookingSchedulePage() {
                                     alignItems: 'center',
                                     gap: '4px'
                                   }}
+                                  title="Giao xe (Chụp ảnh hiện trạng & Ký biên bản 2 bên)"
                                 >
                                   <Camera style={{ width: '13px', height: '13px' }} />
-                                  <span>Giao xe (Ảnh & Ký)</span>
+                                  <span>Giao xe</span>
                                 </button>
                               )}
 
@@ -1451,8 +1450,8 @@ export default function VehicleBookingSchedulePage() {
                                     });
                                   }}
                                   style={{
-                                    padding: '6px 12px',
-                                    borderRadius: '4px',
+                                    padding: '5px 10px',
+                                    borderRadius: '6px',
                                     background: '#1d4ed8',
                                     color: '#ffffff',
                                     border: 'none',
@@ -1461,9 +1460,10 @@ export default function VehicleBookingSchedulePage() {
                                     alignItems: 'center',
                                     gap: '4px'
                                   }}
+                                  title="Trả xe (Chụp ảnh hiện trạng & Ký biên bản hoàn tất)"
                                 >
                                   <RotateCcw style={{ width: '13px', height: '13px' }} />
-                                  <span>Trả xe (Ảnh & Ký)</span>
+                                  <span>Trả xe</span>
                                 </button>
                               )}
 
@@ -2132,9 +2132,11 @@ export default function VehicleBookingSchedulePage() {
                   Số km lúc trả (Odometer) *
                 </label>
                 <input
-                  type="number"
-                  value={returnOdo}
-                  onChange={(e) => setReturnOdo(Number(e.target.value))}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="VD: 12500"
+                  value={displayCleanInt(returnOdo)}
+                  onChange={(e) => setReturnOdo(parseCleanInt(e.target.value, 7))}
                   style={{ width: '100%', padding: '8px 12px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '6px', boxSizing: 'border-box' }}
                 />
               </div>
@@ -2160,27 +2162,33 @@ export default function VehicleBookingSchedulePage() {
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Phí trễ hạn (đ)</label>
                 <input
-                  type="number"
-                  value={lateFee}
-                  onChange={(e) => setLateFee(Number(e.target.value))}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={displayCleanInt(lateFee)}
+                  onChange={(e) => setLateFee(parseCleanInt(e.target.value, 9))}
                   style={{ width: '100%', padding: '6px 10px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '6px', boxSizing: 'border-box' }}
                 />
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Phí hư tổn (đ)</label>
                 <input
-                  type="number"
-                  value={damageFee}
-                  onChange={(e) => setDamageFee(Number(e.target.value))}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={displayCleanInt(damageFee)}
+                  onChange={(e) => setDamageFee(parseCleanInt(e.target.value, 9))}
                   style={{ width: '100%', padding: '6px 10px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '6px', boxSizing: 'border-box' }}
                 />
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Phí bù xăng/pin (đ)</label>
                 <input
-                  type="number"
-                  value={fuelFee}
-                  onChange={(e) => setFuelFee(Number(e.target.value))}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={displayCleanInt(fuelFee)}
+                  onChange={(e) => setFuelFee(parseCleanInt(e.target.value, 9))}
                   style={{ width: '100%', padding: '6px 10px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '6px', boxSizing: 'border-box' }}
                 />
               </div>
@@ -2754,10 +2762,13 @@ export default function VehicleBookingSchedulePage() {
                       <div>
                         <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Số điện thoại *</label>
                         <input
-                          type="text"
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={PHONE_MAX_LENGTH}
+                          pattern="0[0-9]{9}"
                           value={walkInPhone}
-                          onChange={(e) => setWalkInPhone(e.target.value)}
-                          placeholder="0905xxxxxx"
+                          onChange={(e) => setWalkInPhone(sanitizePhoneInput(e.target.value))}
+                          placeholder="0905123456"
                           required
                           style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                         />
@@ -2769,20 +2780,24 @@ export default function VehicleBookingSchedulePage() {
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>CCCD / Hộ chiếu</label>
                       <input
-                        type="text"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={CCCD_LENGTH}
                         value={walkInCccd}
-                        onChange={(e) => setWalkInCccd(e.target.value)}
-                        placeholder="048xxxxxxxxx"
+                        onChange={(e) => setWalkInCccd(sanitizeCccdInput(e.target.value))}
+                        placeholder="048200001234"
                         style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', boxSizing: 'border-box' }}
                       />
                     </div>
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Số GPLX</label>
                       <input
-                        type="text"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={GPLX_LENGTH}
                         value={walkInLicense}
-                        onChange={(e) => setWalkInLicense(e.target.value)}
-                        placeholder="Số bằng lái"
+                        onChange={(e) => setWalkInLicense(sanitizeGplxInput(e.target.value))}
+                        placeholder="480123456789"
                         style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', boxSizing: 'border-box' }}
                       />
                     </div>
@@ -2931,9 +2946,11 @@ export default function VehicleBookingSchedulePage() {
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Tiền cọc giữ xe (đ)</label>
                       <input
-                        type="number"
-                        value={walkInDeposit}
-                        onChange={(e) => setWalkInDeposit(Number(e.target.value))}
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={displayCleanInt(walkInDeposit)}
+                        onChange={(e) => setWalkInDeposit(parseCleanInt(e.target.value, 9))}
                         style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                       />
                     </div>

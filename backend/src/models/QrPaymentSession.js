@@ -7,7 +7,7 @@ const qrPaymentSessionSchema = new mongoose.Schema({
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   type: {
     type: String,
-    enum: ['deposit', 'rental_fee', 'late_fee', 'damage_fee', 'refund', 'other'],
+    enum: ['deposit', 'rental_fee', 'late_fee', 'damage_fee', 'fuel_fee', 'refund', 'other'],
     default: 'rental_fee'
   },
   amount: { type: Number, required: true, min: 1 },

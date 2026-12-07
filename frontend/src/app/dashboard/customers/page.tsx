@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, CCCD_LENGTH, GPLX_LENGTH, sanitizePhoneInput, sanitizeCccdInput, sanitizeGplxInput } from '@/lib/phone';
 import {
   Search,
   Plus,
@@ -658,15 +659,24 @@ export default function CustomersManagementPage() {
                         )}
                       </td>
 
-                      {/* Thao tác links matching screenshot: Chi tiết | Sửa | Chặn | Xoá */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', fontSize: '12.5px', fontWeight: 600 }}>
-                          
+                      {/* Thao tác */}
+                      <td style={{ padding: '14px 18px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
                           {/* Chi tiết */}
                           <button
                             type="button"
                             onClick={() => setShowDetailModal(c)}
-                            style={{ background: 'none', border: 'none', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              border: '1px solid #bfdbfe',
+                              background: '#eff6ff',
+                              color: '#1d4ed8',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              lineHeight: 1.2,
+                            }}
                           >
                             Chi tiết
                           </button>
@@ -675,7 +685,17 @@ export default function CustomersManagementPage() {
                           <button
                             type="button"
                             onClick={() => openEditModal(c)}
-                            style={{ background: 'none', border: 'none', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              background: '#f8fafc',
+                              color: '#334155',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              lineHeight: 1.2,
+                            }}
                           >
                             Sửa
                           </button>
@@ -695,7 +715,17 @@ export default function CustomersManagementPage() {
                                 }
                               }
                             }}
-                            style={{ background: 'none', border: 'none', color: isHighRisk ? '#059669' : '#dc2626', cursor: 'pointer', padding: 0 }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              border: isHighRisk ? '1px solid #6ee7b7' : '1px solid #fcd34d',
+                              background: isHighRisk ? '#ecfdf5' : '#fffbeb',
+                              color: isHighRisk ? '#047857' : '#b45309',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              lineHeight: 1.2,
+                            }}
                           >
                             {isHighRisk ? 'Bỏ chặn' : 'Chặn'}
                           </button>
@@ -708,7 +738,17 @@ export default function CustomersManagementPage() {
                                 deleteCustomerMutation.mutate(c._id);
                               }
                             }}
-                            style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: 0 }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              border: '1px solid #fecaca',
+                              background: '#fef2f2',
+                              color: '#dc2626',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              lineHeight: 1.2,
+                            }}
                           >
                             Xoá
                           </button>
@@ -898,11 +938,14 @@ export default function CustomersManagementPage() {
                     Số điện thoại *
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={PHONE_MAX_LENGTH}
+                    pattern="0[0-9]{9}"
                     required
                     placeholder="0901234567"
                     value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
+                    onChange={(e) => setNewPhone(sanitizePhoneInput(e.target.value))}
                     style={{
                       width: '100%',
                       padding: '7px 12px',
@@ -922,10 +965,12 @@ export default function CustomersManagementPage() {
                     Số CCCD / Hộ chiếu
                   </label>
                   <input
-                    type="text"
-                    placeholder="79201001234"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={CCCD_LENGTH}
+                    placeholder="048200001234"
                     value={newCccd}
-                    onChange={(e) => setNewCccd(e.target.value)}
+                    onChange={(e) => setNewCccd(sanitizeCccdInput(e.target.value))}
                     style={{
                       width: '100%',
                       padding: '7px 12px',
@@ -967,10 +1012,12 @@ export default function CustomersManagementPage() {
                     Số GPLX (Bằng lái xe)
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={GPLX_LENGTH}
                     placeholder="790123456789"
                     value={newDrivingLicense}
-                    onChange={(e) => setNewDrivingLicense(e.target.value)}
+                    onChange={(e) => setNewDrivingLicense(sanitizeGplxInput(e.target.value))}
                     style={{
                       width: '100%',
                       padding: '7px 12px',
@@ -1263,10 +1310,13 @@ export default function CustomersManagementPage() {
                     Số điện thoại
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={PHONE_MAX_LENGTH}
+                    pattern="0[0-9]{9}"
                     required
                     value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
+                    onChange={(e) => setEditPhone(sanitizePhoneInput(e.target.value))}
                     style={{ width: '100%', padding: '7px 12px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '6px', boxSizing: 'border-box' }}
                   />
                 </div>
@@ -1278,9 +1328,11 @@ export default function CustomersManagementPage() {
                     CCCD
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={CCCD_LENGTH}
                     value={editCccd}
-                    onChange={(e) => setEditCccd(e.target.value)}
+                    onChange={(e) => setEditCccd(sanitizeCccdInput(e.target.value))}
                     style={{ width: '100%', padding: '7px 12px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '6px', boxSizing: 'border-box' }}
                   />
                 </div>
@@ -1303,9 +1355,11 @@ export default function CustomersManagementPage() {
                     GPLX
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={GPLX_LENGTH}
                     value={editDrivingLicense}
-                    onChange={(e) => setEditDrivingLicense(e.target.value)}
+                    onChange={(e) => setEditDrivingLicense(sanitizeGplxInput(e.target.value))}
                     style={{ width: '100%', padding: '7px 12px', fontSize: '13px', border: '1px solid #cbd5e1', borderRadius: '6px', boxSizing: 'border-box' }}
                   />
                 </div>

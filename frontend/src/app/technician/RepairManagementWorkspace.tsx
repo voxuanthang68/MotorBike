@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef } from 'react';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, sanitizePhoneInput, validatePhone, displayCleanInt, parseCleanInt } from '@/lib/phone';
 import { handleImageError, PHOTO_IMAGE_FALLBACK, resolveMediaUrl, VEHICLE_IMAGE_FALLBACK } from '@/lib/media';
 import {
   Plus,
@@ -268,6 +269,21 @@ export default function RepairManagementWorkspace({
       toast.error('Chưa có xe hợp lệ trong hệ thống');
       return;
     }
+    const phoneErr = validatePhone(newCustPhone, false);
+    if (phoneErr) {
+      toast.error(phoneErr);
+      return;
+    }
+    const existingOpen = repairs.find(
+      r =>
+        (r.vehicleId === veh._id || r.licensePlate === veh.licensePlate) &&
+        r.status !== 'completed' &&
+        r.status !== 'customer_rejected'
+    );
+    if (existingOpen) {
+      toast.error(`Xe ${veh.licensePlate} đang có phiếu sửa chữa ${existingOpen.code} chưa hoàn tất. Mỗi xe chỉ lập 1 phiếu đang xử lý.`);
+      return;
+    }
     const nextNum = repairs.length + 21;
     const newCode = `PSC-2026-0${nextNum}`;
     const ts = nowStamp();
@@ -286,7 +302,7 @@ export default function RepairManagementWorkspace({
       vehicleColor: veh.color,
       vehicleImage: veh.image,
       customerName: newCustName.trim(),
-      customerPhone: newCustPhone.trim() || '0905 000 000',
+      customerPhone: newCustPhone.trim(),
       issueSummary: newSolution.trim(),
       proposedSolution: newSolution.trim(),
       parts: newModalParts,
@@ -898,6 +914,30 @@ export default function RepairManagementWorkspace({
                 <span>Hoàn thành nghiệm thu</span>
               </button>
             )}
+
+            {(rep.status === 'completed' || rep.status === 'customer_rejected') && (
+              <button
+                type="button"
+                onClick={() => onSelectRepairId(null)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  padding: '9px 18px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: '#16a34a',
+                  color: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 10px rgba(22,163,74,0.22)'
+                }}
+              >
+                <CheckCircle2 size={14} />
+                <span>Xong &amp; Thoát</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -912,8 +952,8 @@ export default function RepairManagementWorkspace({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', overflowX: 'auto', gap: '8px' }}>
             {stepperSteps.map((st, idx) => {
-              const isCompleted = !isRejected && meta.step > st.num;
-              const isCurrent = meta.step === st.num;
+              const isCompleted = !isRejected && (meta.step > st.num || rep.status === 'completed');
+              const isCurrent = !isCompleted && meta.step === st.num;
               const circleBg = isRejected && st.num === 3
                 ? '#dc2626'
                 : isCompleted
@@ -1459,10 +1499,11 @@ export default function RepairManagementWorkspace({
                 </select>
 
                 <input
-                  type="number"
-                  min={1}
-                  value={detailPickQty}
-                  onChange={e => setDetailPickQty(Math.max(1, Number(e.target.value)))}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="1"
+                  value={displayCleanInt(detailPickQty)}
+                  onChange={e => setDetailPickQty(Math.max(1, parseCleanInt(e.target.value, 3)))}
                   style={{ width: '58px', padding: '7px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '12px', textAlign: 'center' }}
                 />
 
@@ -1505,10 +1546,11 @@ export default function RepairManagementWorkspace({
                 <span>Chi phí công thợ</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <input
-                    type="number"
-                    min={0}
-                    value={laborValue}
-                    onChange={e => setEditingLaborFee(Math.max(0, Number(e.target.value)))}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={displayCleanInt(laborValue)}
+                    onChange={e => setEditingLaborFee(parseCleanInt(e.target.value, 9))}
                     style={{ width: '96px', padding: '4px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', fontWeight: 700, textAlign: 'right' }}
                   />
                   <button
@@ -1555,10 +1597,11 @@ export default function RepairManagementWorkspace({
                   </strong>
                 ) : rep.status === 'in_progress' || rep.status === 'waiting_acceptance' ? (
                   <input
-                    type="number"
-                    min={0}
-                    value={actualValue}
-                    onChange={e => setEditingActualCost(Math.max(0, Number(e.target.value)))}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={displayCleanInt(actualValue)}
+                    onChange={e => setEditingActualCost(parseCleanInt(e.target.value, 9))}
                     style={{ width: '110px', padding: '4px 8px', borderRadius: '6px', border: '1px solid #86efac', fontSize: '13px', fontWeight: 800, color: '#15803d', textAlign: 'right' }}
                   />
                 ) : (
@@ -2105,10 +2148,13 @@ export default function RepairManagementWorkspace({
                     Số điện thoại
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={PHONE_MAX_LENGTH}
+                    pattern="0[0-9]{9}"
                     value={newCustPhone}
-                    onChange={e => setNewCustPhone(e.target.value)}
-                    placeholder="0905 xxx xxx"
+                    onChange={e => setNewCustPhone(sanitizePhoneInput(e.target.value))}
+                    placeholder="0905123456"
                     style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
                   />
                 </div>
@@ -2146,10 +2192,11 @@ export default function RepairManagementWorkspace({
                     ))}
                   </select>
                   <input
-                    type="number"
-                    min={1}
-                    value={newPickQty}
-                    onChange={e => setNewPickQty(Math.max(1, Number(e.target.value)))}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="1"
+                    value={displayCleanInt(newPickQty)}
+                    onChange={e => setNewPickQty(Math.max(1, parseCleanInt(e.target.value, 3)))}
                     style={{ width: '58px', padding: '7px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12.5px', textAlign: 'center', background: '#ffffff' }}
                   />
                   <button
@@ -2190,10 +2237,11 @@ export default function RepairManagementWorkspace({
                     Chi phí công thợ (VNĐ)
                   </label>
                   <input
-                    type="number"
-                    min={0}
-                    value={newLaborFee}
-                    onChange={e => setNewLaborFee(Number(e.target.value) || 0)}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={displayCleanInt(newLaborFee)}
+                    onChange={e => setNewLaborFee(parseCleanInt(e.target.value, 9))}
                     style={{ width: '100%', padding: '9px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 700 }}
                   />
                 </div>

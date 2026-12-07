@@ -1,5 +1,7 @@
 const Vehicle = require('../models/Vehicle');
 const Booking = require('../models/Booking');
+const Review = require('../models/Review');
+const { validateLicensePlate } = require('../utils/phoneValidator');
 const qrcode = require('qrcode');
 
 // @GET /api/vehicles
@@ -85,7 +87,7 @@ exports.getAll = async (req, res) => {
 // Public catalog availability: customers only receive vehicles that can be safely offered for booking.
 exports.getPublicCatalog = async (req, res) => {
   try {
-    const vehicles = await Vehicle.find({ isActive: { $ne: false } }).select('_id name brand model year type engineCC pricePerDay pricePerMonth deposit description location images mainImage licensePlate status');
+    const vehicles = await Vehicle.find({ isActive: { $ne: false } }).select('_id name brand model year type engineCC color odometer fuelType condition features pricePerDay pricePerHour pricePerMonth deposit description location images mainImage licensePlate status');
     const summaries = await Booking.aggregate([
       {
         $match: {
@@ -105,11 +107,43 @@ exports.getPublicCatalog = async (req, res) => {
       },
       { $group: { _id: '$vehicle', pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } }, booked: { $sum: { $cond: [{ $eq: ['$status', 'confirmed'] }, 1, 0] } }, active: { $sum: { $cond: [{ $eq: ['$status', 'active'] }, 1, 0] } } } }
     ]);
+    const bookingCounts = await Booking.aggregate([
+      { $match: { status: { $ne: 'cancelled' } } },
+      { $group: { _id: '$vehicle', totalBookings: { $sum: 1 } } }
+    ]);
+    const reviewStats = await Review.aggregate([
+      { $match: { isVisible: { $ne: false }, vehicle: { $ne: null } } },
+      {
+        $group: {
+          _id: '$vehicle',
+          avgRating: { $avg: '$rating' },
+          reviewCount: { $sum: 1 }
+        }
+      }
+    ]);
+    const bookingCountMap = new Map(bookingCounts.map(item => [String(item._id), Number(item.totalBookings || 0)]));
+    const reviewStatMap = new Map(
+      reviewStats.map(item => [
+        String(item._id),
+        {
+          rating: Math.round((Number(item.avgRating) || 0) * 10) / 10,
+          reviewCount: Number(item.reviewCount || 0)
+        }
+      ])
+    );
     const summaryMap = new Map(summaries.map(item => [String(item._id), item]));
     const data = vehicles.map(vehicle => {
       const summary = summaryMap.get(String(vehicle._id));
       const availability = vehicle.status === 'rented' || summary?.active > 0 ? 'rented' : summary?.pending > 0 ? 'pending_confirmation' : summary?.booked > 0 ? 'booked' : vehicle.status;
-      return { ...vehicle.toObject(), availability };
+      const bookingCount = bookingCountMap.get(String(vehicle._id)) || 0;
+      const rev = reviewStatMap.get(String(vehicle._id));
+      return {
+        ...vehicle.toObject(),
+        availability,
+        bookingCount,
+        rating: rev ? rev.rating : 0,
+        reviewCount: rev ? rev.reviewCount : 0,
+      };
     });
     res.json({ success: true, data, updatedAt: new Date() });
   } catch (error) {
@@ -134,7 +168,11 @@ exports.create = async (req, res) => {
     if (!req.files || req.files.length === 0) {
       return res.status(400).json({ success: false, message: 'Vui lòng thêm ít nhất một hình ảnh xe.' });
     }
-    const vehicleData = { ...req.body, createdBy: req.user._id };
+    const plateCheck = validateLicensePlate(req.body.licensePlate, { required: true });
+    if (!plateCheck.valid) {
+      return res.status(400).json({ success: false, message: plateCheck.message });
+    }
+    const vehicleData = { ...req.body, licensePlate: plateCheck.value, createdBy: req.user._id };
     if (req.files && req.files.length > 0) {
       vehicleData.images = req.files.map((f, i) => ({
         url: `/uploads/vehicles/${f.filename}`,
@@ -161,6 +199,13 @@ exports.create = async (req, res) => {
 exports.update = async (req, res) => {
   try {
     const updateData = { ...req.body };
+    if (updateData.licensePlate !== undefined) {
+      const plateCheck = validateLicensePlate(updateData.licensePlate, { required: true });
+      if (!plateCheck.valid) {
+        return res.status(400).json({ success: false, message: plateCheck.message });
+      }
+      updateData.licensePlate = plateCheck.value;
+    }
     if (req.files && req.files.length > 0) {
       const newImages = req.files.map((f, i) => ({
         url: `/uploads/vehicles/${f.filename}`,

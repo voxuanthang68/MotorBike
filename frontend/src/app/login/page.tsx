@@ -24,7 +24,7 @@ export default function LoginPage() {
       toast.success('Đăng nhập thành công!');
       const updatedUser = useAuthStore.getState().user;
       if (updatedUser?.role === 'customer') {
-        router.push('/portal');
+        router.push('/');
       } else if (updatedUser?.role === 'technician') {
         router.push('/technician');
       } else if (updatedUser?.role === 'support') {
@@ -45,7 +45,7 @@ export default function LoginPage() {
       toast.success(`Đăng nhập thành công với vai trò ${acc.role}!`);
       const updatedUser = useAuthStore.getState().user;
       if (updatedUser?.role === 'customer') {
-        router.push('/portal');
+        router.push('/');
       } else if (updatedUser?.role === 'technician') {
         router.push('/technician');
       } else if (updatedUser?.role === 'support') {
@@ -247,12 +247,12 @@ export default function LoginPage() {
               >
                 Đăng nhập bằng OTP
               </span>
-              <span
-                onClick={() => toast('Vui lòng liên hệ Hotline 0905 123 456 để cấp lại mật khẩu tức thì.')}
-                style={{ color: '#00bfa5', cursor: 'pointer', fontWeight: 600 }}
+              <Link
+                href="/forgot-password"
+                style={{ color: '#00bfa5', cursor: 'pointer', fontWeight: 600, textDecoration: 'none' }}
               >
                 Quên mật khẩu?
-              </span>
+              </Link>
             </div>
 
             {/* Submit Button */}
@@ -260,12 +260,6 @@ export default function LoginPage() {
               {isLoading ? 'ĐANG ĐĂNG NHẬP...' : 'ĐĂNG NHẬP'}
             </button>
           </form>
-
-          <div style={{ textAlign: 'right', marginTop: '-14px', marginBottom: '20px' }}>
-            <Link href="/forgot-password" style={{ color: '#00bfa5', fontSize: '13px', fontWeight: 600, textDecoration: 'none' }}>
-              Quên mật khẩu?
-            </Link>
-          </div>
 
           {/* Separator */}
           <div

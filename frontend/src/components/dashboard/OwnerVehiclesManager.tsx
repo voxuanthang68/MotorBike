@@ -4,19 +4,24 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { sanitizeLicensePlateInput } from '@/lib/phone';
 
 const STATUS_LABELS: Record<string, { label: string; color: string; bg: string }> = {
   available: { label: 'Sẵn sàng', color: '#059669', bg: '#ecfdf5' },
+  reserved: { label: 'Đã giữ chỗ', color: '#7c3aed', bg: '#f5f3ff' },
   rented: { label: 'Đang thuê', color: '#2563eb', bg: '#eff6ff' },
   maintenance: { label: 'Bảo trì', color: '#d97706', bg: '#fffbeb' },
   broken: { label: 'Hỏng hóc', color: '#dc2626', bg: '#fef2f2' },
   retired: { label: 'Ngưng dùng', color: '#6b7280', bg: '#f3f4f6' },
 };
 
+const BRAND_OPTIONS = ['Honda', 'Yamaha', 'Suzuki', 'Piaggio', 'Vespa', 'SYM', 'VinFast', 'Kawasaki', 'Ducati', 'BMW', 'KTM'];
+
 const TYPE_LABELS: Record<string, string> = {
   scooter: 'Xe tay ga',
   'semi-automatic': 'Xe số tự động',
-  manual: 'Xe số côn tay',
+  manual: 'Xe số',
+  clutch: 'Xe côn tay',
   sport: 'Xe thể thao',
   electric: 'Xe điện',
 };
@@ -40,7 +45,7 @@ export default function OwnerVehiclesManager() {
   // Form State for Add / Edit
   const [formData, setFormData] = useState({
     name: '',
-    brand: '',
+    brand: 'Honda',
     model: '',
     year: new Date().getFullYear(),
     licensePlate: '',
@@ -131,7 +136,7 @@ export default function OwnerVehiclesManager() {
     setEditingVehicle(null);
     setFormData({
       name: '',
-      brand: '',
+      brand: 'Honda',
       model: '',
       year: new Date().getFullYear(),
       licensePlate: '',
@@ -151,7 +156,7 @@ export default function OwnerVehiclesManager() {
     setEditingVehicle(v);
     setFormData({
       name: v.name || '',
-      brand: v.brand || '',
+      brand: v.brand || 'Honda',
       model: v.model || '',
       year: v.year || new Date().getFullYear(),
       licensePlate: v.licensePlate || '',
@@ -622,26 +627,33 @@ export default function OwnerVehiclesManager() {
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
                     Hãng xe *
                   </label>
-                  <input
-                    type="text"
+                  <select
                     required
-                    placeholder="Honda / Yamaha / VinFast..."
-                    value={formData.brand}
+                    value={formData.brand || 'Honda'}
                     onChange={(e) => setFormData({ ...formData, brand: e.target.value })}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-                  />
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff' }}
+                  >
+                    <option value="">-- Chọn hãng xe --</option>
+                    {BRAND_OPTIONS.map((b) => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                    {formData.brand && !BRAND_OPTIONS.includes(formData.brand) && (
+                      <option value={formData.brand}>{formData.brand}</option>
+                    )}
+                  </select>
                 </div>
 
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
-                    Biển số xe *
+                    Biển số xe * (VD: 43E1-12345)
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="43B1-123.45"
+                    maxLength={11}
+                    placeholder="43E1-12345"
                     value={formData.licensePlate}
-                    onChange={(e) => setFormData({ ...formData, licensePlate: e.target.value.toUpperCase() })}
+                    onChange={(e) => setFormData({ ...formData, licensePlate: sanitizeLicensePlateInput(e.target.value) })}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 700 }}
                   />
                 </div>

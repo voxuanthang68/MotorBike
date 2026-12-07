@@ -12,6 +12,10 @@ export interface User {
   avatar?: string;
   isActive: boolean;
   cccd?: string;
+  documentType?: 'cccd' | 'passport';
+  nationality?: string;
+  hotelAddress?: string;
+  emergencyContact?: string;
   drivingLicense?: string;
   address?: string;
   employeeId?: string;

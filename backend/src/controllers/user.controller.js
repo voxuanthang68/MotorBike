@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const { validatePhone, validateCccd, validateDrivingLicense } = require('../utils/phoneValidator');
 
 // @GET /api/users - All users (admin/owner)
 exports.getAll = async (req, res) => {
@@ -45,11 +46,13 @@ exports.getById = async (req, res) => {
 exports.create = async (req, res) => {
   try {
     const { fullName, email, phone, password, role, employeeId, department } = req.body;
+    const phoneCheck = validatePhone(phone, { required: true });
+    if (!phoneCheck.valid) return res.status(400).json({ success: false, message: phoneCheck.message });
     const existing = await User.findOne({ email });
     if (existing) return res.status(400).json({ success: false, message: 'Email đã tồn tại.' });
 
     const user = await User.create({
-      fullName, email, phone, password, role,
+      fullName, email, phone: phoneCheck.value, password, role,
       employeeId, department,
       joinDate: new Date(),
       isEmailVerified: true
@@ -64,6 +67,11 @@ exports.create = async (req, res) => {
 exports.update = async (req, res) => {
   try {
     const { password, ...updateData } = req.body;
+    if (updateData.phone !== undefined) {
+      const phoneCheck = validatePhone(updateData.phone, { required: true });
+      if (!phoneCheck.valid) return res.status(400).json({ success: false, message: phoneCheck.message });
+      updateData.phone = phoneCheck.value;
+    }
     const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true });
     if (!user) return res.status(404).json({ success: false, message: 'Không tìm thấy người dùng.' });
     res.json({ success: true, message: 'Cập nhật thành công.', data: user });
@@ -86,11 +94,32 @@ exports.remove = async (req, res) => {
 // @PUT /api/users/profile - Update own profile
 exports.updateProfile = async (req, res) => {
   try {
-    const allowedFields = ['fullName', 'phone', 'address', 'avatar', 'cccd', 'cccdFrontImage', 'cccdBackImage', 'drivingLicense', 'drivingLicenseClass', 'drivingLicenseFrontImage', 'drivingLicenseBackImage'];
+    const allowedFields = [
+      'fullName', 'phone', 'address', 'avatar',
+      'documentType', 'nationality', 'hotelAddress', 'emergencyContact',
+      'cccd', 'cccdFrontImage', 'cccdBackImage',
+      'drivingLicense', 'drivingLicenseClass', 'drivingLicenseFrontImage', 'drivingLicenseBackImage'
+    ];
     const updateData = {};
     allowedFields.forEach(field => {
       if (req.body[field] !== undefined) updateData[field] = req.body[field];
     });
+    const docType = updateData.documentType === 'passport' ? 'passport' : 'cccd';
+    if (updateData.phone !== undefined) {
+      const phoneCheck = validatePhone(updateData.phone, { required: true });
+      if (!phoneCheck.valid) return res.status(400).json({ success: false, message: phoneCheck.message });
+      updateData.phone = phoneCheck.value;
+    }
+    if (updateData.cccd !== undefined && String(updateData.cccd).trim() !== '') {
+      const cccdCheck = validateCccd(updateData.cccd, { required: false, documentType: docType });
+      if (!cccdCheck.valid) return res.status(400).json({ success: false, message: cccdCheck.message });
+      updateData.cccd = cccdCheck.value;
+    }
+    if (updateData.drivingLicense !== undefined && String(updateData.drivingLicense).trim() !== '') {
+      const gplxCheck = validateDrivingLicense(updateData.drivingLicense, { required: false, documentType: docType });
+      if (!gplxCheck.valid) return res.status(400).json({ success: false, message: gplxCheck.message });
+      updateData.drivingLicense = gplxCheck.value;
+    }
     if (req.file) updateData.avatar = `/uploads/avatars/${req.file.filename}`;
 
     const user = await User.findByIdAndUpdate(req.user._id, updateData, { new: true });

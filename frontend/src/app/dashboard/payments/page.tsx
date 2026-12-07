@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { displayCleanInt, parseCleanInt } from '@/lib/phone';
 import VietQrPaymentBox, { QrSessionData } from '@/components/payment/VietQrPaymentBox';
 
 const TYPE_CONFIG: Record<string, { label: string; color: string; sign: string }> = {
@@ -322,13 +323,13 @@ export default function PaymentsPage() {
               <div className="form-group" style={{ marginBottom: '14px' }}>
                 <label className="form-label">Số tiền (VNĐ) *</label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
                   required
-                  min={1000}
-                  step={1000}
+                  placeholder="VD: 150000"
                   className="form-input"
-                  value={amount}
-                  onChange={e => setAmount(Number(e.target.value))}
+                  value={displayCleanInt(amount)}
+                  onChange={e => setAmount(parseCleanInt(e.target.value, 10))}
                 />
               </div>
 
@@ -390,12 +391,12 @@ export default function PaymentsPage() {
               <div className="form-group">
                 <label className="form-label" style={{ fontSize: '12px' }}>Số tiền (VNĐ)</label>
                 <input
-                  type="number"
-                  min={1000}
-                  step={10000}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="VD: 500000"
                   className="form-input"
-                  value={qrDraftAmount}
-                  onChange={e => setQrDraftAmount(Math.max(1000, Number(e.target.value) || 1000))}
+                  value={displayCleanInt(qrDraftAmount)}
+                  onChange={e => setQrDraftAmount(parseCleanInt(e.target.value, 10))}
                 />
               </div>
               <div className="form-group">

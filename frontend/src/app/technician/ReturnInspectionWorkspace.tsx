@@ -3,6 +3,7 @@
 import React, { useState, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { handleImageError, PHOTO_IMAGE_FALLBACK, resolveMediaUrl, VEHICLE_IMAGE_FALLBACK } from '@/lib/media';
+import { displayCleanInt, parseCleanInt } from '@/lib/phone';
 import {
   ClipboardCheck,
   Plus,
@@ -81,10 +82,19 @@ export default function ReturnInspectionWorkspace({
   const [pinLabel, setPinLabel] = useState('Vết trầy xước mới');
   const [pinSeverity, setPinSeverity] = useState<'low' | 'medium' | 'high'>('medium');
   const [zoomPhoto, setZoomPhoto] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'pending' | 'completed'>('pending');
   const fileInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
   const canvasFileRef = useRef<HTMLInputElement | null>(null);
 
-  const filteredInspections = inspections.filter(ins => {
+  const isCompletedInspection = (ins: ReturnInspectionItem) =>
+    ins.status === 'passed' || ins.status === 'damaged' || Boolean(ins.hasDamageReport);
+
+  const pendingInspections = inspections.filter(ins => !isCompletedInspection(ins));
+  const completedInspections = inspections.filter(ins => isCompletedInspection(ins));
+
+  const modeList = viewMode === 'pending' ? pendingInspections : completedInspections;
+
+  const filteredInspections = modeList.filter(ins => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -97,14 +107,86 @@ export default function ReturnInspectionWorkspace({
   });
 
   const activeIns =
-    inspections.find(i => i.id === activeInspectionId) ||
+    filteredInspections.find(i => i.id === activeInspectionId) ||
     filteredInspections[0] ||
-    inspections[0] ||
     null;
+
+  const modeSwitcher = (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          onClick={() => setViewMode('pending')}
+          style={{
+            padding: '7px 14px',
+            borderRadius: '8px',
+            border: viewMode === 'pending' ? '1px solid #2563eb' : '1px solid #e2e8f0',
+            background: viewMode === 'pending' ? '#2563eb' : '#ffffff',
+            color: viewMode === 'pending' ? '#ffffff' : '#334155',
+            fontSize: '12.5px',
+            fontWeight: 700,
+            cursor: 'pointer'
+          }}
+        >
+          Chờ kiểm tra ({pendingInspections.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('completed')}
+          style={{
+            padding: '7px 14px',
+            borderRadius: '8px',
+            border: viewMode === 'completed' ? '1px solid #16a34a' : '1px solid #e2e8f0',
+            background: viewMode === 'completed' ? '#16a34a' : '#ffffff',
+            color: viewMode === 'completed' ? '#ffffff' : '#334155',
+            fontSize: '12.5px',
+            fontWeight: 700,
+            cursor: 'pointer'
+          }}
+        >
+          Đã hoàn tất kiểm tra ({completedInspections.length})
+        </button>
+      </div>
+    </div>
+  );
 
   if (!activeIns) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <h1 style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a', margin: '0 0 4px', letterSpacing: '-0.3px' }}>
+              Kiểm tra xe khi khách trả
+            </h1>
+            <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
+              Quy trình tiếp nhận, đánh giá 8 hạng mục kỹ thuật, chụp ảnh hiện trường và đối chiếu trước khi giao xe
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenNewModal}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: '#2563eb',
+              color: '#ffffff',
+              border: 'none',
+              padding: '10px 18px',
+              borderRadius: '10px',
+              fontSize: '13.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              boxShadow: '0 4px 12px rgba(37, 99, 235, 0.25)'
+            }}
+          >
+            <Plus size={16} />
+            <span>Tiếp nhận xe trả mới ({returnedBookings.length})</span>
+          </button>
+        </div>
+
+        {modeSwitcher}
+
         {returnedBookings.length > 0 && (
           <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: '14px', padding: '16px 18px' }}>
             <div style={{ fontSize: '14px', fontWeight: 800, color: '#9a3412', marginBottom: '10px' }}>
@@ -144,35 +226,62 @@ export default function ReturnInspectionWorkspace({
             textAlign: 'center'
           }}
         >
-          <ClipboardCheck size={42} color="#94a3b8" style={{ margin: '0 auto 12px' }} />
+          <ClipboardCheck size={42} color="#16a34a" style={{ margin: '0 auto 12px' }} />
           <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
-            Chưa có phiếu kiểm tra xe khi trả nào được tiếp nhận
+            {viewMode === 'pending'
+              ? 'Không còn phiếu kiểm tra nào đang chờ xử lý'
+              : 'Chưa có phiếu kiểm tra nào đã hoàn tất'}
           </div>
           <p style={{ fontSize: '13px', color: '#64748b', marginBottom: '16px', maxWidth: '520px', margin: '0 auto 16px' }}>
-            {returnedBookings.length > 0
-              ? 'Hãy chọn một đơn xe khách hàng vừa trả ở trên hoặc bấm Tiếp nhận xe trả mới để bắt đầu kiểm tra 8 hạng mục.'
-              : 'Hiện chưa có xe nào được khách hàng trả chờ kiểm tra. Nhân viên kỹ thuật chỉ có thể tiếp nhận xe sau khi khách hàng thực hiện trả xe.'}
+            {viewMode === 'pending'
+              ? returnedBookings.length > 0
+                ? 'Hãy chọn một đơn xe khách hàng vừa trả ở trên để tiếp nhận kiểm tra 8 hạng mục.'
+                : 'Tất cả các xe đã được kiểm tra xong. Bạn có thể xem lại ở tab "Đã hoàn tất kiểm tra".'
+              : 'Các phiếu sau khi xác nhận đạt chuẩn hoặc ghi nhận hư hỏng sẽ hiển thị tại đây.'}
           </p>
-          <button
-            type="button"
-            onClick={onOpenNewModal}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              background: returnedBookings.length > 0 ? '#2563eb' : '#64748b',
-              color: '#ffffff',
-              border: 'none',
-              padding: '10px 18px',
-              borderRadius: '10px',
-              fontSize: '13px',
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
-          >
-            <Plus size={16} />
-            <span>Tiếp nhận xe trả mới ({returnedBookings.length})</span>
-          </button>
+          <div style={{ display: 'inline-flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            {viewMode === 'pending' && completedInspections.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setViewMode('completed')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  background: '#f8fafc',
+                  color: '#334155',
+                  border: '1px solid #cbd5e1',
+                  padding: '10px 16px',
+                  borderRadius: '10px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <span>Xem {completedInspections.length} phiếu đã hoàn tất</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenNewModal}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: returnedBookings.length > 0 ? '#2563eb' : '#64748b',
+                color: '#ffffff',
+                border: 'none',
+                padding: '10px 18px',
+                borderRadius: '10px',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Plus size={16} />
+              <span>Tiếp nhận xe trả mới ({returnedBookings.length})</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -369,6 +478,8 @@ export default function ReturnInspectionWorkspace({
         </div>
       )}
 
+      {modeSwitcher}
+
       {/* ==========================================
           2. TICKET SELECTOR STRIP
          ========================================== */}
@@ -384,7 +495,7 @@ export default function ReturnInspectionWorkspace({
           flexWrap: 'wrap'
         }}
       >
-        {(filteredInspections.length > 0 ? filteredInspections : inspections).map((ins, idx) => {
+        {filteredInspections.map((ins, idx) => {
           const isSelected = ins.id === activeIns.id;
           const badge = getStatusBadgeStyle(ins.status);
           return (
@@ -591,13 +702,14 @@ export default function ReturnInspectionWorkspace({
                 {activeIns.deliveryOdometer.toLocaleString('vi-VN')} km →
               </span>
               <input
-                type="number"
-                min={activeIns.deliveryOdometer}
-                value={activeIns.returnOdometer}
+                type="text"
+                inputMode="numeric"
+                placeholder="0"
+                value={displayCleanInt(activeIns.returnOdometer)}
                 onChange={e =>
                   onUpdateInspection({
                     ...activeIns,
-                    returnOdometer: Number(e.target.value) || 0
+                    returnOdometer: parseCleanInt(e.target.value, 7)
                   })
                 }
                 style={{

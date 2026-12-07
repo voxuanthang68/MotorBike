@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react';
 import { Camera, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { handleImageError, PHOTO_IMAGE_FALLBACK, resolveMediaUrl } from '@/lib/media';
+import { displayCleanInt, parseCleanInt } from '@/lib/phone';
 
 export interface HandoverProtocolPayload {
   checkInOdometer: number;
@@ -260,9 +261,11 @@ function HandoverProtocolForm({
               Số km hiện tại (Odometer) *
             </label>
             <input
-              type="number"
-              value={odometer}
-              onChange={(e) => setOdometer(Number(e.target.value))}
+              type="text"
+              inputMode="numeric"
+              placeholder="VD: 12500"
+              value={displayCleanInt(odometer)}
+              onChange={(e) => setOdometer(parseCleanInt(e.target.value, 7))}
               style={{
                 width: '100%',
                 padding: '8px 12px',

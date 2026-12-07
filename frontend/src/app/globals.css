@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Outfit:wght@300;400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
 
 :root {
   /* Core Colors - Clean Modern White Theme */
@@ -60,7 +60,7 @@ html {
 }
 
 body {
-  font-family: 'Inter', 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   background-color: #ffffff;
   color: var(--text-primary);
   line-height: 1.6;
@@ -183,7 +183,9 @@ select.form-input option { background: #ffffff; color: #0f172a; }
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .badge-available { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
 .badge-rented { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
@@ -198,22 +200,26 @@ select.form-input option { background: #ffffff; color: #0f172a; }
 /* ====== TABLE ====== */
 .data-table { width: 100%; border-collapse: collapse; }
 .data-table th {
-  padding: 14px 18px;
+  padding: 11px 12px;
   text-align: left;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: #475569;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
   border-bottom: 1px solid var(--border-primary);
   background: #f8fafc;
+  white-space: nowrap;
 }
 .data-table td {
-  padding: 14px 18px;
-  font-size: 14px;
+  padding: 11px 12px;
+  font-size: 13px;
   color: var(--text-primary);
   border-bottom: 1px solid #f1f5f9;
   vertical-align: middle;
+}
+.data-table td:last-child {
+  white-space: nowrap;
 }
 .data-table tr:hover td { background: #fff7ed; }
 
@@ -987,7 +993,7 @@ select.form-input option { background: #ffffff; color: #0f172a; }
   color: #00bfa5;
   line-height: 1;
   margin-bottom: 8px;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 .eightcar-step-text {

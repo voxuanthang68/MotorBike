@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, sanitizePhoneInput } from '@/lib/phone';
 import { useAuthStore } from '@/store/authStore';
 
 const ROLE_CONFIG: Record<string, { label: string; color: string; desc: string }> = {
@@ -228,7 +229,7 @@ export default function UsersPage() {
                   <th style={{ width: '52px', textAlign: 'center' }}>STT</th>
                   <th>Nhân Viên / Người Dùng</th>
                   <th>Số Điện Thoại</th>
-                  <th>Vai Trò (Role)</th>
+                  <th>Vai Trò</th>
                   <th>Quyền Hạn Chính</th>
                   <th>Ngày Tạo</th>
                   <th>Trạng Thái</th>
@@ -240,13 +241,13 @@ export default function UsersPage() {
                   const cfg = ROLE_CONFIG[u.role] || { label: u.role, color: '#94a3b8', desc: '' };
                   return (
                     <tr key={u._id}>
-                      <td style={{ textAlign: 'center', fontWeight: 700, color: '#64748b' }}>{idx + 1}</td>
+                      <td style={{ textAlign: 'center', fontWeight: 700, color: '#64748b', width: '44px' }}>{idx + 1}</td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <div
                             style={{
-                              width: '38px',
-                              height: '38px',
+                              width: '34px',
+                              height: '34px',
                               borderRadius: '50%',
                               background: `linear-gradient(135deg, ${cfg.color}, ${cfg.color}88)`,
                               display: 'flex',
@@ -254,29 +255,30 @@ export default function UsersPage() {
                               justifyContent: 'center',
                               fontWeight: 700,
                               color: 'white',
-                              fontSize: '14px',
+                              fontSize: '13px',
                               flexShrink: 0
                             }}
                           >
                             {u.fullName?.charAt(0)?.toUpperCase() || 'U'}
                           </div>
                           <div>
-                            <div style={{ fontWeight: 600 }}>{u.fullName}</div>
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{u.email}</div>
+                            <div style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{u.fullName}</div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>{u.email}</div>
                           </div>
                         </div>
                       </td>
-                      <td>
-                        <span style={{ fontWeight: 500 }}>{u.phone || 'Chưa cập nhật'}</span>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <span style={{ fontWeight: 600 }}>{u.phone || 'Chưa cập nhật'}</span>
                       </td>
-                      <td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
                         <span
                           style={{
-                            display: 'inline-block',
+                            display: 'inline-flex',
                             padding: '3px 10px',
                             borderRadius: '999px',
                             fontSize: '11px',
                             fontWeight: 700,
+                            whiteSpace: 'nowrap',
                             color: cfg.color,
                             background: `${cfg.color}15`,
                             border: `1px solid ${cfg.color}33`,
@@ -286,38 +288,58 @@ export default function UsersPage() {
                         </span>
                       </td>
                       <td>
-                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', maxWidth: '210px' }}>
                           {cfg.desc}
                         </div>
                       </td>
-                      <td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
                         <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                           {new Date(u.createdAt).toLocaleDateString('vi-VN')}
                         </div>
                       </td>
-                      <td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
                         {u.isActive !== false ? (
                           <span className="badge badge-active">Hoạt động</span>
                         ) : (
                           <span className="badge badge-broken">Bị khóa</span>
                         )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <button className="btn btn-sm btn-secondary" onClick={() => openEditModal(u)} style={{ marginRight: '6px' }}>Sửa</button>
-                        <button
-                          className="btn btn-sm btn-danger"
-                          disabled={deleteMutation.isPending}
-                          onClick={() => {
-                            if (window.confirm(`Bạn có chắc muốn xóa nhân viên ${u.fullName}?`)) deleteMutation.mutate(u._id);
-                          }}
-                          style={{ marginRight: '6px' }}
-                        >Xóa</button>
-                        <button
-                          className={`btn btn-sm ${u.isActive !== false ? 'btn-danger' : 'btn-success'}`}
-                          onClick={() => toggleActiveMutation.mutate({ id: u._id, isActive: u.isActive === false })}
-                        >
-                          {u.isActive !== false ? 'Khóa' : 'Mở khóa'}
-                        </button>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(u)}
+                            style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#334155', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleActiveMutation.mutate({ id: u._id, isActive: u.isActive === false })}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '7px',
+                              border: u.isActive !== false ? '1px solid #fcd34d' : '1px solid #6ee7b7',
+                              background: u.isActive !== false ? '#fffbeb' : '#ecfdf5',
+                              color: u.isActive !== false ? '#b45309' : '#047857',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {u.isActive !== false ? 'Khóa' : 'Mở khóa'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deleteMutation.isPending}
+                            onClick={() => {
+                              if (window.confirm(`Bạn có chắc muốn xóa nhân viên ${u.fullName}?`)) deleteMutation.mutate(u._id);
+                            }}
+                            style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            Xóa
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -399,11 +421,14 @@ export default function UsersPage() {
                   <label className="form-label">Số điện thoại *</label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={PHONE_MAX_LENGTH}
+                    pattern="0[0-9]{9}"
                     required
-                    placeholder="0905 123 456"
+                    placeholder="0905123456"
                     className="form-input"
                     value={phone}
-                    onChange={e => setPhone(e.target.value)}
+                    onChange={e => setPhone(sanitizePhoneInput(e.target.value))}
                   />
                 </div>
               </div>

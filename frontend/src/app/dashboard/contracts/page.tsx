@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, CCCD_LENGTH, GPLX_LENGTH, sanitizePhoneInput, sanitizeCccdInput, sanitizeGplxInput } from '@/lib/phone';
 import { handleImageError, PHOTO_IMAGE_FALLBACK, resolveMediaUrl, resolveVehicleImage } from '@/lib/media';
 import StandardRentalContractDocument, {
   buildStandardContractTerms,
@@ -706,80 +707,12 @@ export default function ContractsDashboardPage() {
             </select>
           </div>
 
-          {/* Tài xế */}
-          <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-              Tài xế
-            </label>
-            <select
-              value={driverFilter}
-              onChange={e => setDriverFilter(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '7px 10px',
-                fontSize: '12.5px',
-                border: '1px solid #cbd5e1',
-                borderRadius: '6px',
-                background: '#ffffff',
-                outline: 'none',
-              }}
-            >
-              <option value="all">Tất cả tài xế</option>
-              {staffDrivers.map((s: any) => (
-                <option key={s._id} value={s._id}>
-                  {s.fullName} ({s.phone})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Tổng tiền từ */}
-          <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-              Tổng tiền từ
-            </label>
-            <input
-              type="number"
-              value={minPriceFilter}
-              onChange={e => setMinPriceFilter(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '7px 10px',
-                fontSize: '12.5px',
-                border: '1px solid #cbd5e1',
-                borderRadius: '6px',
-                background: '#ffffff',
-                outline: 'none',
-              }}
-            />
-          </div>
-
         </div>
 
         {/* Row 2 of Filters */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px' }}>
           
           <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap' }}>
-            {/* Đến */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>Đến</span>
-              <input
-                type="text"
-                placeholder="Không giới hạn"
-                value={maxPriceFilter}
-                onChange={e => setMaxPriceFilter(e.target.value)}
-                style={{
-                  width: '140px',
-                  padding: '7px 10px',
-                  fontSize: '12.5px',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  background: '#ffffff',
-                  outline: 'none',
-                }}
-              />
-            </div>
-
             {/* Checkbox Chỉ hợp đồng còn nợ */}
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#334155', cursor: 'pointer' }}>
               <input
@@ -857,19 +790,18 @@ export default function ContractsDashboardPage() {
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
               <thead>
-                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontSize: '12px', fontWeight: 700 }}>
-                  <th style={{ padding: '14px 12px', textAlign: 'center', width: '52px' }}>STT</th>
-                  <th style={{ padding: '14px 18px' }}>Mã HĐ</th>
-                  <th style={{ padding: '14px 18px' }}>Xe</th>
-                  <th style={{ padding: '14px 18px' }}>Khách hàng</th>
-                  <th style={{ padding: '14px 18px' }}>Nhận</th>
-                  <th style={{ padding: '14px 18px' }}>Trả</th>
-                  <th style={{ padding: '14px 18px', textAlign: 'right' }}>Tổng tiền</th>
-                  <th style={{ padding: '14px 18px', textAlign: 'right' }}>Còn lại</th>
-                  <th style={{ padding: '14px 18px', textAlign: 'center' }}>Trạng thái</th>
-                  <th style={{ padding: '14px 18px', textAlign: 'right' }}>Thao tác</th>
+                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontSize: '11.5px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  <th style={{ padding: '12px 10px', textAlign: 'center', width: '44px' }}>STT</th>
+                  <th style={{ padding: '12px 12px' }}>Mã HĐ</th>
+                  <th style={{ padding: '12px 12px' }}>Xe thuê</th>
+                  <th style={{ padding: '12px 12px' }}>Khách hàng</th>
+                  <th style={{ padding: '12px 12px' }}>Thời gian thuê</th>
+                  <th style={{ padding: '12px 12px', textAlign: 'right' }}>Tổng tiền</th>
+                  <th style={{ padding: '12px 12px', textAlign: 'right' }}>Còn lại</th>
+                  <th style={{ padding: '12px 12px', textAlign: 'center' }}>Trạng thái</th>
+                  <th style={{ padding: '12px 14px', textAlign: 'right' }}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -888,12 +820,12 @@ export default function ContractsDashboardPage() {
                       onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
                     >
                       {/* 0. STT */}
-                      <td style={{ padding: '14px 12px', verticalAlign: 'top', textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
+                      <td style={{ padding: '12px 10px', verticalAlign: 'middle', textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
                         {idx + 1}
                       </td>
 
                       {/* 1. Mã HĐ */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top' }}>
+                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ fontWeight: 800, color: '#0f172a' }}>
                           {c.contractCode || `HD${c._id.slice(-4).toUpperCase()}`}
                         </div>
@@ -901,7 +833,7 @@ export default function ContractsDashboardPage() {
                           <span
                             style={{
                               display: 'inline-block',
-                              marginTop: '4px',
+                              marginTop: '3px',
                               padding: '2px 6px',
                               background: '#fee2e2',
                               color: '#dc2626',
@@ -916,86 +848,89 @@ export default function ContractsDashboardPage() {
                       </td>
 
                       {/* 2. Xe */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top' }}>
+                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ fontWeight: 800, color: '#0f172a' }}>
                           {c.vehicleInfo?.licensePlate || c.vehicle?.licensePlate || 'Chưa gán xe'}
                         </div>
-                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {c.vehicleInfo?.name || c.vehicle?.name || '---'}
                         </div>
                       </td>
 
                       {/* 3. Khách hàng */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top' }}>
+                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ fontWeight: 800, color: '#0f172a' }}>
                           {c.customerInfo?.fullName || c.customer?.fullName || 'Khách lẻ'}
                         </div>
-                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
                           {c.customerInfo?.phone || c.customer?.phone || '---'}
                         </div>
                       </td>
 
-                      {/* 4. Nhận */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top', color: '#334155' }}>
-                        <div>{formatDate(c.startDate)}</div>
+                      {/* 4. Thời gian thuê */}
+                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap', color: '#334155', fontSize: '12px' }}>
+                        <div style={{ fontWeight: 600 }}>Nhận: {formatDate(c.startDate)}</div>
+                        <div style={{ color: '#64748b', marginTop: '2px' }}>
+                          Trả: {formatDate(c.actualReturnDate || c.endDate)}
+                          {(c.actualReturnDate || c.status === 'completed') ? ' (thực tế)' : ''}
+                        </div>
                       </td>
 
-                      {/* 5. Trả */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top', color: '#334155' }}>
-                        <div>{formatDate(c.actualReturnDate || c.endDate)}</div>
-                        {(c.actualReturnDate || c.status === 'completed') && (
-                          <div style={{ fontSize: '11px', color: '#64748b', fontStyle: 'italic', marginTop: '2px' }}>
-                            thực tế
-                          </div>
-                        )}
-                      </td>
-
-                      {/* 6. Tổng tiền */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                      {/* 5. Tổng tiền */}
+                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700, color: '#0f172a' }}>
                         {formatMoney(c.totalPayable || c.totalRentalFee)}
                       </td>
 
-                      {/* 7. Còn lại */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'right', fontWeight: 800 }}>
+                      {/* 6. Còn lại */}
+                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800 }}>
                         <span style={{ color: remainingDebt > 0 ? '#dc2626' : '#059669' }}>
                           {formatMoney(remainingDebt)}
                         </span>
                       </td>
 
-                      {/* 8. Trạng thái */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'center' }}>
+                      {/* 7. Trạng thái */}
+                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'center', whiteSpace: 'nowrap' }}>
                         {c.status === 'completed' ? (
-                          <span style={{ padding: '4px 10px', borderRadius: '9999px', fontSize: '11.5px', fontWeight: 700, background: '#f1f5f9', color: '#475569' }}>
+                          <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#f1f5f9', color: '#475569' }}>
                             Đã trả
                           </span>
                         ) : c.status === 'active' ? (
-                          <span style={{ padding: '4px 10px', borderRadius: '9999px', fontSize: '11.5px', fontWeight: 700, background: '#eff6ff', color: '#2563eb' }}>
+                          <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#eff6ff', color: '#2563eb' }}>
                             Đang thuê
                           </span>
                         ) : c.status === 'pending_signature' ? (
-                          <span style={{ padding: '4px 10px', borderRadius: '9999px', fontSize: '11.5px', fontWeight: 700, background: '#fefce8', color: '#ca8a04' }}>
+                          <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#fefce8', color: '#ca8a04' }}>
                             Chờ ký
                           </span>
                         ) : c.status === 'cancelled' || c.status === 'terminated' ? (
-                          <span style={{ padding: '4px 10px', borderRadius: '9999px', fontSize: '11.5px', fontWeight: 700, background: '#fef2f2', color: '#991b1b' }}>
+                          <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#fef2f2', color: '#991b1b' }}>
                             Đã hủy
                           </span>
                         ) : (
-                          <span style={{ padding: '4px 10px', borderRadius: '9999px', fontSize: '11.5px', fontWeight: 700, background: '#f8fafc', color: '#64748b' }}>
+                          <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#f8fafc', color: '#64748b' }}>
                             {c.status}
                           </span>
                         )}
                       </td>
 
-                      {/* 9. Thao tác Action Links */}
-                      <td style={{ padding: '14px 18px', verticalAlign: 'top', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', fontSize: '12.5px', fontWeight: 600 }}>
+                      {/* 9. Thao tác Action Buttons */}
+                      <td style={{ padding: '12px 16px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center', fontSize: '11.5px', fontWeight: 700 }}>
                           
                           {/* Chi tiết */}
                           <button
                             type="button"
                             onClick={() => setShowDetailModal(c)}
-                            style={{ background: 'none', border: 'none', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '6px',
+                              border: '1px solid #bfdbfe',
+                              background: '#eff6ff',
+                              color: '#1d4ed8',
+                              cursor: 'pointer',
+                              fontWeight: 700,
+                              fontSize: '11.5px',
+                            }}
                           >
                             Chi tiết
                           </button>
@@ -1006,10 +941,10 @@ export default function ContractsDashboardPage() {
                               type="button"
                               onClick={() => setShowSignModal(c)}
                               style={{
-                                padding: '4px 8px',
+                                padding: '5px 9px',
                                 background: '#059669',
                                 color: '#ffffff',
-                                borderRadius: '4px',
+                                borderRadius: '6px',
                                 border: 'none',
                                 cursor: 'pointer',
                                 fontWeight: 700,
@@ -1020,7 +955,7 @@ export default function ContractsDashboardPage() {
                               }}
                             >
                               <CheckCircle style={{ width: '13px', height: '13px' }} />
-                              <span>Duyệt & Ký</span>
+                              <span>Duyệt &amp; Ký</span>
                             </button>
                           )}
 
@@ -1029,10 +964,10 @@ export default function ContractsDashboardPage() {
                             <Link
                               href="/dashboard/bookings"
                               style={{
-                                padding: '4px 8px',
+                                padding: '5px 9px',
                                 background: '#2563eb',
                                 color: '#ffffff',
-                                borderRadius: '4px',
+                                borderRadius: '6px',
                                 textDecoration: 'none',
                                 fontWeight: 700,
                                 fontSize: '11.5px',
@@ -1041,7 +976,7 @@ export default function ContractsDashboardPage() {
                                 gap: '4px'
                               }}
                             >
-                              Giao xe (Ảnh & Ký)
+                              Giao xe (Ảnh &amp; Ký)
                             </Link>
                           )}
 
@@ -1054,7 +989,16 @@ export default function ContractsDashboardPage() {
                                 setReturnActualDate(new Date().toISOString().slice(0, 16));
                                 setReturnFinalPayment(remainingDebt);
                               }}
-                              style={{ background: 'none', border: 'none', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}
+                              style={{
+                                padding: '5px 9px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: '#2563eb',
+                                color: '#ffffff',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                              }}
                             >
                               Trả xe
                             </button>
@@ -1065,7 +1009,16 @@ export default function ContractsDashboardPage() {
                             <button
                               type="button"
                               onClick={() => setShowEditModal(c)}
-                              style={{ background: 'none', border: 'none', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}
+                              style={{
+                                padding: '5px 9px',
+                                borderRadius: '6px',
+                                border: '1px solid #cbd5e1',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                              }}
                             >
                               Sửa
                             </button>
@@ -1080,7 +1033,16 @@ export default function ContractsDashboardPage() {
                                   cancelMutation.mutate(c._id);
                                 }
                               }}
-                              style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: 0 }}
+                              style={{
+                                padding: '5px 9px',
+                                borderRadius: '6px',
+                                border: '1px solid #fcd34d',
+                                background: '#fffbeb',
+                                color: '#b45309',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                              }}
                             >
                               Huỷ
                             </button>
@@ -1093,7 +1055,16 @@ export default function ContractsDashboardPage() {
                               setShowDetailModal(c);
                               setTimeout(() => window.print(), 300);
                             }}
-                            style={{ background: 'none', border: 'none', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '6px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              color: '#334155',
+                              cursor: 'pointer',
+                              fontWeight: 700,
+                              fontSize: '11.5px',
+                            }}
                           >
                             In
                           </button>
@@ -1102,7 +1073,16 @@ export default function ContractsDashboardPage() {
                           <button
                             type="button"
                             onClick={() => setShowImagesModal(c)}
-                            style={{ background: 'none', border: 'none', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '6px',
+                              border: '1px solid #ddd6fe',
+                              background: '#f5f3ff',
+                              color: '#6d28d9',
+                              cursor: 'pointer',
+                              fontWeight: 700,
+                              fontSize: '11.5px',
+                            }}
                           >
                             Ảnh
                           </button>
@@ -1118,8 +1098,8 @@ export default function ContractsDashboardPage() {
                               border: '1px solid #fecaca',
                               color: '#dc2626',
                               cursor: 'pointer',
-                              padding: '3px 8px',
-                              borderRadius: '4px',
+                              padding: '5px 9px',
+                              borderRadius: '6px',
                               fontWeight: 700,
                               fontSize: '11.5px',
                               display: 'inline-flex',
@@ -1289,10 +1269,13 @@ export default function ContractsDashboardPage() {
                       Số điện thoại *
                     </label>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={PHONE_MAX_LENGTH}
+                      pattern="0[0-9]{9}"
                       value={walkInPhone}
-                      onChange={e => setWalkInPhone(e.target.value)}
-                      placeholder="0905xxxxxx"
+                      onChange={e => setWalkInPhone(sanitizePhoneInput(e.target.value))}
+                      placeholder="0905123456"
                       required
                       style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px' }}
                     />
@@ -1302,10 +1285,12 @@ export default function ContractsDashboardPage() {
                       Số CCCD / Hộ chiếu
                     </label>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={CCCD_LENGTH}
                       value={walkInCccd}
-                      onChange={e => setWalkInCccd(e.target.value)}
-                      placeholder="048xxxxxxxxx"
+                      onChange={e => setWalkInCccd(sanitizeCccdInput(e.target.value))}
+                      placeholder="048200001234"
                       style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px' }}
                     />
                   </div>
@@ -1314,10 +1299,12 @@ export default function ContractsDashboardPage() {
                       Số GPLX
                     </label>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={GPLX_LENGTH}
                       value={walkInLicense}
-                      onChange={e => setWalkInLicense(e.target.value)}
-                      placeholder="Số giấy phép lái xe"
+                      onChange={e => setWalkInLicense(sanitizeGplxInput(e.target.value))}
+                      placeholder="480123456789"
                       style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px' }}
                     />
                   </div>

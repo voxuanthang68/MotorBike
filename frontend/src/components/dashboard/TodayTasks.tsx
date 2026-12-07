@@ -4,8 +4,10 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { displayCleanInt, parseCleanInt, sanitizeIntegerInput } from '@/lib/phone';
 import StandardRentalContractDocument, { mapContractToStandardData } from '@/components/contract/StandardRentalContractDocument';
 import HandoverProtocolModal from '@/components/booking/HandoverProtocolModal';
+import VietQrPaymentBox, { QrSessionData } from '@/components/payment/VietQrPaymentBox';
 import { handleImageError, PHOTO_IMAGE_FALLBACK, resolveMediaUrl, resolveVehicleImage } from '@/lib/media';
 import {
   Phone,
@@ -40,6 +42,9 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
   const [returnOdometer, setReturnOdometer] = useState<number | string>('');
   const [returnExtraFee, setReturnExtraFee] = useState<number>(0);
   const [returnNote, setReturnNote] = useState('');
+  const [returnPaymentMethod, setReturnPaymentMethod] = useState<'cash' | 'qr'>('cash');
+  const [returnDebtSettled, setReturnDebtSettled] = useState(false);
+  const [returnQrPaidSession, setReturnQrPaidSession] = useState<QrSessionData | null>(null);
 
   // Fetch real Contracts from DB
   const {
@@ -237,8 +242,32 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
 
   // Return vehicle mutation (calls real backend API)
   const returnMutation = useMutation({
-    mutationFn: async ({ id, isBookingOnly, data }: { id: string; isBookingOnly?: boolean; data: any }) => {
+    mutationFn: async ({
+      id,
+      isBookingOnly,
+      paymentMethod,
+      collectedAmount,
+      qrSessionId,
+      data,
+    }: {
+      id: string;
+      isBookingOnly?: boolean;
+      paymentMethod?: 'cash' | 'qr';
+      collectedAmount?: number;
+      qrSessionId?: string;
+      data: any;
+    }) => {
       if (isBookingOnly) {
+        if ((collectedAmount || 0) > 0) {
+          await api.post('/payments', {
+            booking: id,
+            amount: collectedAmount,
+            type: 'rental_fee',
+            method: paymentMethod === 'qr' ? 'qr' : 'cash',
+            qrSessionId,
+            note: 'Thu tiền công nợ khi nhận lại xe',
+          });
+        }
         const res = await api.put(`/bookings/${id}/status`, { status: 'completed', note: data?.returnNote });
         return res.data;
       }
@@ -821,6 +850,10 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
                           (item.checkInOdometer || 15000) + 120
                         );
                         setReturnExtraFee(item.remainingDebt || 0);
+                        setReturnPaymentMethod('cash');
+                        setReturnDebtSettled(false);
+                        setReturnQrPaidSession(null);
+                        setReturnNote('');
                         setReturnModalContract(item);
                       }}
                       style={{
@@ -956,137 +989,279 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
               </div>
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                returnMutation.mutate({
-                  id: returnModalContract._id,
-                  isBookingOnly: Boolean(returnModalContract.isBookingOnly),
-                  data: {
-                    actualReturnDate: returnDate,
-                    checkOutOdometer: returnOdometer ? Number(returnOdometer) : undefined,
-                    returnNote: returnNote,
-                    damageFee: Number(returnExtraFee) || 0,
-                  },
-                });
-              }}
-            >
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
-                  Thời gian nhận xe thực tế *
-                </label>
-                <input
-                  type="datetime-local"
-                  value={returnDate}
-                  onChange={(e) => setReturnDate(e.target.value)}
-                  required
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
+            {(() => {
+              const debtAmount = Math.max(0, Number(returnModalContract.remainingDebt || 0));
+              const collectedAmount = Number(returnExtraFee) || 0;
+              const stillOwes = Math.max(0, debtAmount - collectedAmount);
+              const needsDebtSettlement = debtAmount > 0;
+              const canCompleteReturn = !needsDebtSettlement || (collectedAmount >= debtAmount && returnDebtSettled);
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
-                    Số km lúc nhận lại (km)
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="VD: 15450"
-                    value={returnOdometer}
-                    onChange={(e) => setReturnOdometer(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '13px',
-                      boxSizing: 'border-box',
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
-                    Thu tiền nợ & phụ phí (đ)
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="0"
-                    value={returnExtraFee}
-                    onChange={(e) => setReturnExtraFee(Number(e.target.value))}
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '13px',
-                      boxSizing: 'border-box',
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '18px' }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
-                  Ghi chú kiểm tra xe lúc nhận lại
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Xe sạch sẽ, phanh tốt, đã thanh toán đủ nợ..."
-                  value={returnNote}
-                  onChange={(e) => setReturnNote(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => setReturnModalContract(null)}
-                  style={{
-                    padding: '9px 16px',
-                    background: '#ffffff',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '6px',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
+              return (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (needsDebtSettlement && collectedAmount < debtAmount) {
+                      toast.error(`Khách còn thiếu ${formatMoney(stillOwes)}. Vui lòng thu đủ công nợ trước khi nhận lại xe!`);
+                      return;
+                    }
+                    if (needsDebtSettlement && !returnDebtSettled) {
+                      toast.error('Vui lòng xác nhận đã thu đủ tiền nợ (Tiền mặt hoặc VietQR) trước khi hoàn tất trả xe!');
+                      return;
+                    }
+                    returnMutation.mutate({
+                      id: returnModalContract._id,
+                      isBookingOnly: Boolean(returnModalContract.isBookingOnly),
+                      paymentMethod: returnPaymentMethod,
+                      collectedAmount,
+                      qrSessionId: returnQrPaidSession?._id,
+                      data: {
+                        actualReturnDate: returnDate,
+                        checkOutOdometer: returnOdometer ? Number(returnOdometer) : undefined,
+                        returnNote: returnNote,
+                        finalPaymentAmount: collectedAmount,
+                      },
+                    });
                   }}
                 >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={returnMutation.isPending}
-                  style={{
-                    padding: '9px 20px',
-                    background: '#059669',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '6px',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {returnMutation.isPending ? 'Đang lưu...' : 'Xác nhận nhận lại xe'}
-                </button>
-              </div>
-            </form>
+                  <div style={{ marginBottom: '14px' }}>
+                    <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
+                      Thời gian nhận xe thực tế *
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={returnDate}
+                      onChange={(e) => setReturnDate(e.target.value)}
+                      required
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '13px',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
+                        Số km lúc nhận lại (km)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="VD: 15450"
+                        value={displayCleanInt(returnOdometer)}
+                        onChange={(e) => setReturnOdometer(sanitizeIntegerInput(e.target.value, 7))}
+                        style={{
+                          width: '100%',
+                          padding: '9px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid #cbd5e1',
+                          fontSize: '13px',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
+                        Thu tiền nợ &amp; phụ phí (đ) {needsDebtSettlement ? '*' : ''}
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={displayCleanInt(returnExtraFee)}
+                        onChange={(e) => {
+                          setReturnExtraFee(parseCleanInt(e.target.value, 9));
+                          setReturnDebtSettled(false);
+                          setReturnQrPaidSession(null);
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '9px 12px',
+                          borderRadius: '6px',
+                          border: needsDebtSettlement && stillOwes > 0 ? '1.5px solid #dc2626' : '1px solid #cbd5e1',
+                          fontSize: '13px',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* MANDATORY DEBT SETTLEMENT PANEL WHEN CUSTOMER OWES MONEY */}
+                  {needsDebtSettlement && (
+                    <div
+                      style={{
+                        marginBottom: '16px',
+                        padding: '14px',
+                        borderRadius: '10px',
+                        border: returnDebtSettled && stillOwes === 0 ? '1.5px solid #10b981' : '1.5px solid #fca5a5',
+                        background: returnDebtSettled && stillOwes === 0 ? '#ecfdf5' : '#fef2f2',
+                      }}
+                    >
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: returnDebtSettled && stillOwes === 0 ? '#065f46' : '#b91c1c', marginBottom: '8px' }}>
+                        {returnDebtSettled && stillOwes === 0
+                          ? `✓ Đã xác nhận thu đủ ${formatMoney(collectedAmount)} công nợ`
+                          : `🔒 Bắt buộc thanh toán đủ công nợ (${formatMoney(debtAmount)}) trước khi nhận xe`}
+                      </div>
+
+                      {stillOwes > 0 ? (
+                        <div style={{ fontSize: '12.5px', color: '#dc2626', fontWeight: 600 }}>
+                          Số tiền nhập thu hiện tại còn thiếu <strong>{formatMoney(stillOwes)}</strong>. Vui lòng nhập tối thiểu{' '}
+                          <button
+                            type="button"
+                            onClick={() => setReturnExtraFee(debtAmount)}
+                            style={{ border: 'none', background: '#fee2e2', color: '#b91c1c', fontWeight: 800, padding: '2px 7px', borderRadius: '5px', cursor: 'pointer' }}
+                          >
+                            {formatMoney(debtAmount)}
+                          </button>
+                          .
+                        </div>
+                      ) : (
+                        <>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '10px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReturnPaymentMethod('cash');
+                                setReturnDebtSettled(false);
+                                setReturnQrPaidSession(null);
+                              }}
+                              style={{
+                                padding: '8px 10px',
+                                borderRadius: '8px',
+                                border: returnPaymentMethod === 'cash' ? '2px solid #059669' : '1px solid #cbd5e1',
+                                background: returnPaymentMethod === 'cash' ? '#ffffff' : '#f8fafc',
+                                color: returnPaymentMethod === 'cash' ? '#047857' : '#475569',
+                                fontSize: '12.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              💵 Thu tiền mặt tại quầy
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReturnPaymentMethod('qr');
+                                setReturnDebtSettled(false);
+                                setReturnQrPaidSession(null);
+                              }}
+                              style={{
+                                padding: '8px 10px',
+                                borderRadius: '8px',
+                                border: returnPaymentMethod === 'qr' ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                                background: returnPaymentMethod === 'qr' ? '#ffffff' : '#f8fafc',
+                                color: returnPaymentMethod === 'qr' ? '#1d4ed8' : '#475569',
+                                fontSize: '12.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              📱 Quét mã VietQR
+                            </button>
+                          </div>
+
+                          {returnPaymentMethod === 'cash' ? (
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700, color: '#0f172a', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={returnDebtSettled}
+                                onChange={(e) => setReturnDebtSettled(e.target.checked)}
+                                style={{ width: '16px', height: '16px', accentColor: '#059669' }}
+                              />
+                              <span>Tôi xác nhận đã nhận đủ {formatMoney(collectedAmount)} tiền mặt từ khách hàng</span>
+                            </label>
+                          ) : returnDebtSettled ? (
+                            <div style={{ fontSize: '12.5px', color: '#047857', fontWeight: 700 }}>
+                              ✓ Khách đã quét mã VietQR thanh toán {formatMoney(collectedAmount)} thành công.
+                            </div>
+                          ) : (
+                            <div style={{ marginTop: '8px', background: '#ffffff', borderRadius: '10px', padding: '10px', border: '1px solid #bfdbfe' }}>
+                              <VietQrPaymentBox
+                                bookingId={returnModalContract.booking?._id || returnModalContract.booking || returnModalContract._id}
+                                bookingCode={returnModalContract.contractCode}
+                                amount={collectedAmount}
+                                type="rental_fee"
+                                accentColor="#2563eb"
+                                qrSize={180}
+                                confirmLabel={`Xác nhận đã nhận ${formatMoney(collectedAmount)} qua QR`}
+                                onConfirmPayment={async (qrSession) => {
+                                  setReturnQrPaidSession(qrSession);
+                                  setReturnDebtSettled(true);
+                                  toast.success(`Đã xác nhận thu đủ ${formatMoney(collectedAmount)} qua VietQR!`);
+                                }}
+                              />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  <div style={{ marginBottom: '18px' }}>
+                    <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
+                      Ghi chú kiểm tra xe lúc nhận lại
+                    </label>
+                    <textarea
+                      rows={2}
+                      placeholder="Xe sạch sẽ, phanh tốt, đã thanh toán đủ nợ..."
+                      value={returnNote}
+                      onChange={(e) => setReturnNote(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '13px',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setReturnModalContract(null)}
+                      style={{
+                        padding: '9px 16px',
+                        background: '#ffffff',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '6px',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={returnMutation.isPending || !canCompleteReturn}
+                      style={{
+                        padding: '9px 20px',
+                        background: canCompleteReturn ? '#059669' : '#94a3b8',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '6px',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        cursor: canCompleteReturn ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      {returnMutation.isPending
+                        ? 'Đang lưu...'
+                        : needsDebtSettlement && !canCompleteReturn
+                        ? 'Cần thu đủ nợ trước khi trả xe'
+                        : 'Xác nhận nhận lại xe'}
+                    </button>
+                  </div>
+                </form>
+              );
+            })()}
           </div>
         </div>
       )}

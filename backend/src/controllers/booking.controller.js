@@ -5,12 +5,41 @@ const User = require('../models/User');
 const Contract = require('../models/Contract');
 const Payment = require('../models/Payment');
 const QrPaymentSession = require('../models/QrPaymentSession');
+const Promotion = require('../models/Promotion');
 const mongoose = require('mongoose');
+const { validatePhone } = require('../utils/phoneValidator');
 
-const COUPONS = {
-  WELCOME10: { percent: 10 },
-  MONTHLY20: { percent: 20, rentalType: 'monthly' },
-  WEEKEND15: { percent: 15 },
+const FALLBACK_COUPONS = {
+  WELCOME10: { discountType: 'percent', discountValue: 10, maxDiscount: 200000, minOrderAmount: 0, rentalType: 'all' },
+  MONTHLY20: { discountType: 'percent', discountValue: 20, maxDiscount: 500000, minOrderAmount: 0, rentalType: 'monthly' },
+  WEEKEND15: { discountType: 'percent', discountValue: 15, maxDiscount: 300000, minOrderAmount: 100000, rentalType: 'all' },
+};
+
+const resolvePromotionByCode = async (couponCode) => {
+  const code = String(couponCode || '').trim().toUpperCase();
+  if (!code) return { promo: null, error: null };
+  const now = new Date();
+  const dbPromo = await Promotion.findOne({ code }).lean();
+  if (dbPromo) {
+    if (!dbPromo.isActive) {
+      return { promo: null, error: `Mã khuyến mãi ${code} hiện đang tạm dừng.` };
+    }
+    if (dbPromo.startDate && new Date(dbPromo.startDate) > now) {
+      return { promo: null, error: `Mã khuyến mãi ${code} chưa đến thời gian áp dụng.` };
+    }
+    if (dbPromo.endDate && new Date(dbPromo.endDate) < now) {
+      return { promo: null, error: `Mã khuyến mãi ${code} đã hết hạn sử dụng.` };
+    }
+    if (dbPromo.usageLimit > 0 && (dbPromo.usedCount || 0) >= dbPromo.usageLimit) {
+      return {
+        promo: null,
+        error: `Mã khuyến mãi ${code} đã hết lượt sử dụng (${dbPromo.usedCount}/${dbPromo.usageLimit} vé).`
+      };
+    }
+    return { promo: dbPromo, error: null };
+  }
+  const fb = FALLBACK_COUPONS[code];
+  return fb ? { promo: { code, ...fb, _isFallback: true }, error: null } : { promo: null, error: null };
 };
 
 const resolveActiveVehicle = async (vehicleId, vehicleName) => {
@@ -49,7 +78,18 @@ const findConflictingBooking = async (vehicleId, sDate, eDate) => {
   }).select('bookingCode status paymentStatus startDate endDate');
 };
 
-const computeBookingPricing = ({ vehicle, startDate, endDate, rentalType = 'daily', accessories, extraServicesTotal = 0, couponCode }) => {
+const computeBookingPricing = ({
+  vehicle,
+  startDate,
+  endDate,
+  rentalType = 'daily',
+  accessories,
+  extraServicesTotal = 0,
+  couponCode,
+  promotionDoc = null,
+  customerOrigin = 'domestic',
+  tripScope = 'city',
+}) => {
   const sDate = startDate ? new Date(startDate) : new Date();
   const eDate = endDate ? new Date(endDate) : new Date(Date.now() + 24 * 60 * 60 * 1000);
   const diff = Math.max(1, Math.ceil((eDate - sDate) / (1000 * 60 * 60 * 24)));
@@ -63,12 +103,34 @@ const computeBookingPricing = ({ vehicle, startDate, endDate, rentalType = 'dail
   const serviceFee = Math.max(0, Number(extraServicesTotal) || 0);
   const priceBeforeDiscount = rentalBase + serviceFee + accessoryTotal;
   const normalizedCouponCode = String(couponCode || '').trim().toUpperCase();
-  const coupon = COUPONS[normalizedCouponCode];
-  const discountAmount = coupon && (!coupon.rentalType || coupon.rentalType === normalizedRentalType)
-    ? Math.round(priceBeforeDiscount * coupon.percent / 100)
-    : 0;
+  const promo = promotionDoc || null;
+  let discountAmount = 0;
+  let appliedPromo = null;
+  if (promo) {
+    const typeOk = !promo.rentalType || promo.rentalType === 'all' || promo.rentalType === normalizedRentalType;
+    const minOk = !promo.minOrderAmount || priceBeforeDiscount >= Number(promo.minOrderAmount);
+    if (typeOk && minOk) {
+      if (promo.discountType === 'fixed') {
+        discountAmount = Math.min(priceBeforeDiscount, Math.max(0, Number(promo.discountValue) || 0));
+      } else {
+        let pct = Math.round(priceBeforeDiscount * (Number(promo.discountValue) || 0) / 100);
+        if (promo.maxDiscount > 0) pct = Math.min(pct, Number(promo.maxDiscount));
+        discountAmount = Math.min(priceBeforeDiscount, Math.max(0, pct));
+      }
+      appliedPromo = promo;
+    }
+  }
   const finalPrice = Math.max(0, priceBeforeDiscount - discountAmount);
-  const onlineDeposit = Math.max(20000, Math.round(finalPrice * 0.1));
+  const normalizedOrigin = customerOrigin === 'international' ? 'international' : 'domestic';
+  const normalizedScope = tripScope === 'touring' ? 'touring' : 'city';
+  let onlineDeposit = Math.max(20000, Math.round(finalPrice * 0.1));
+  if (normalizedOrigin === 'international' && normalizedScope === 'touring') {
+    onlineDeposit = Math.max(3000000, Math.round(finalPrice * 0.5));
+  } else if (normalizedOrigin === 'international') {
+    onlineDeposit = Math.max(1500000, Math.round(finalPrice * 0.3));
+  } else if (normalizedScope === 'touring') {
+    onlineDeposit = Math.max(1000000, Math.round(finalPrice * 0.3));
+  }
   const packageDiscount = normalizedRentalType === 'monthly' ? Math.max(0, vehicle.pricePerDay * 26 * rentalMonths - rentalBase) : 0;
 
   return {
@@ -82,8 +144,8 @@ const computeBookingPricing = ({ vehicle, startDate, endDate, rentalType = 'dail
     accessoryTotal,
     serviceFee,
     priceBeforeDiscount,
-    coupon,
-    couponCode: coupon ? normalizedCouponCode : undefined,
+    coupon: appliedPromo,
+    couponCode: appliedPromo ? (appliedPromo.code || normalizedCouponCode) : undefined,
     discountAmount,
     finalPrice,
     onlineDeposit,
@@ -215,6 +277,8 @@ exports.checkout = async (req, res) => {
       accessories,
       extraServicesTotal = 0,
       rentalType = 'daily',
+      customerOrigin = 'domestic',
+      tripScope = 'city',
       couponCode,
       customerSignature,
       termsAndConditions,
@@ -285,6 +349,10 @@ exports.checkout = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Chưa có xe đang hoạt động nào trong hệ thống.' });
     }
 
+    const { promo: promotionDoc, error: promoError } = await resolvePromotionByCode(couponCode);
+    if (promoError) {
+      return res.status(400).json({ success: false, code: 'PROMO_UNAVAILABLE', message: promoError });
+    }
     const pricing = computeBookingPricing({
       vehicle,
       startDate,
@@ -293,6 +361,9 @@ exports.checkout = async (req, res) => {
       accessories,
       extraServicesTotal,
       couponCode,
+      promotionDoc,
+      customerOrigin,
+      tripScope,
     });
 
     const conflictingBooking = await findConflictingBooking(vehicle._id, pricing.sDate, pricing.eDate);
@@ -300,8 +371,19 @@ exports.checkout = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Xe đã có đơn thuê trong khoảng thời gian này và chưa sẵn sàng để đặt.' });
     }
 
-    const resolvedPaymentType = paymentType === 'deposit' || activeQrSession.type === 'deposit' ? 'deposit' : 'rental_fee';
+    const isHighRiskRental = customerOrigin === 'international' || tripScope === 'touring';
+    const resolvedPaymentType = isHighRiskRental
+      ? 'rental_fee'
+      : (paymentType === 'deposit' || activeQrSession.type === 'deposit' ? 'deposit' : 'rental_fee');
     const paidAmountValue = Number(activeQrSession.amount);
+    const requiredFullPlusDeposit = pricing.finalPrice + pricing.onlineDeposit;
+    if (isHighRiskRental && paidAmountValue < requiredFullPlusDeposit) {
+      return res.status(400).json({
+        success: false,
+        code: 'FULL_PLUS_DEPOSIT_REQUIRED',
+        message: `Đơn khách Quốc tế hoặc đi phượt yêu cầu thanh toán đủ 100% tiền thuê kèm tiền cọc thế chân (${requiredFullPlusDeposit.toLocaleString('vi-VN')} đ).`
+      });
+    }
     const paymentStatus = paidAmountValue >= pricing.finalPrice ? 'fully_paid' : 'deposit_paid';
 
     const booking = await Booking.create({
@@ -329,6 +411,8 @@ exports.checkout = async (req, res) => {
       paymentStatus,
       accessories: Array.isArray(accessories) ? accessories : [],
       bookingSource: 'online',
+      customerOrigin: customerOrigin === 'international' ? 'international' : 'domestic',
+      tripScope: tripScope === 'touring' ? 'touring' : 'city',
       createdBy: req.user._id,
       status: 'pending',
     });
@@ -408,6 +492,9 @@ exports.checkout = async (req, res) => {
     await activeQrSession.save();
 
     await Vehicle.findByIdAndUpdate(vehicle._id, { status: 'reserved' });
+    if (pricing.coupon && pricing.coupon._id) {
+      await Promotion.findByIdAndUpdate(pricing.coupon._id, { $inc: { usedCount: 1 } });
+    }
 
     try {
       const notification = {
@@ -458,6 +545,8 @@ exports.create = async (req, res) => {
       accessories,
       extraServicesTotal = 0,
       rentalType = 'daily',
+      customerOrigin = 'domestic',
+      tripScope = 'city',
       couponCode,
       customerId: bodyCustomerId,
       customerName,
@@ -498,7 +587,11 @@ exports.create = async (req, res) => {
         if (!customerPhone || !customerName) {
           return res.status(400).json({ success: false, message: 'Vui lòng nhập họ tên và số điện thoại khách tại quầy.' });
         }
-        const trimmedPhone = String(customerPhone).trim();
+        const phoneCheck = validatePhone(customerPhone, { required: true });
+        if (!phoneCheck.valid) {
+          return res.status(400).json({ success: false, message: phoneCheck.message });
+        }
+        const trimmedPhone = phoneCheck.value;
         const trimmedName = String(customerName).trim();
         let walkInCustomer = await User.findOne({ phone: trimmedPhone, role: 'customer' });
         if (!walkInCustomer) {
@@ -527,11 +620,15 @@ exports.create = async (req, res) => {
     } else if (req.user) {
       customerId = bodyCustomerId || req.user._id;
     } else {
-      let guestUser = await User.findOne({ phone: customerPhone });
+      const guestPhoneCheck = validatePhone(customerPhone || '0905123456', { required: true });
+      if (!guestPhoneCheck.valid) {
+        return res.status(400).json({ success: false, message: guestPhoneCheck.message });
+      }
+      let guestUser = await User.findOne({ phone: guestPhoneCheck.value });
       if (!guestUser) {
         guestUser = await User.create({
           fullName: customerName || 'Khách vãng lai',
-          phone: customerPhone || '0905123456',
+          phone: guestPhoneCheck.value,
           email: `guest_${Date.now()}@motobike.vn`,
           password: 'Customer@123',
           role: 'customer',
@@ -541,7 +638,11 @@ exports.create = async (req, res) => {
       customerId = guestUser._id;
     }
 
-    const pricing = computeBookingPricing({ vehicle, startDate, endDate, rentalType, accessories, extraServicesTotal, couponCode });
+    const { promo: promotionDoc, error: promoError } = await resolvePromotionByCode(couponCode);
+    if (promoError) {
+      return res.status(400).json({ success: false, code: 'PROMO_UNAVAILABLE', message: promoError });
+    }
+    const pricing = computeBookingPricing({ vehicle, startDate, endDate, rentalType, accessories, extraServicesTotal, couponCode, promotionDoc });
     if (Number.isNaN(pricing.sDate.getTime()) || Number.isNaN(pricing.eDate.getTime()) || pricing.eDate <= pricing.sDate) {
       return res.status(400).json({ success: false, message: 'Thời gian nhận xe và trả xe không hợp lệ.' });
     }
@@ -590,6 +691,9 @@ exports.create = async (req, res) => {
     });
     if (isWalkIn) {
       await Vehicle.findByIdAndUpdate(vehicle._id, { status: 'reserved' });
+    if (pricing.coupon && pricing.coupon._id) {
+      await Promotion.findByIdAndUpdate(pricing.coupon._id, { $inc: { usedCount: 1 } });
+    }
       if (resolvedPaymentStatus === 'deposit_paid' || resolvedPaymentStatus === 'fully_paid') {
         const payAmount = resolvedPaymentStatus === 'fully_paid' ? pricing.finalPrice : resolvedDeposit;
         if (payAmount > 0) {

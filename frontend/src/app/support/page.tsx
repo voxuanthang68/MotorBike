@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, sanitizePhoneInput } from '@/lib/phone';
 import { useAuthStore } from '@/store/authStore';
 import { handleImageError, resolveVehicleImage } from '@/lib/media';
 import SupportOperationsWorkspace, {
@@ -1417,9 +1418,12 @@ export default function SupportPortalPage() {
                   <div>
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Số điện thoại liên hệ</label>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={PHONE_MAX_LENGTH}
+                      pattern="0[0-9]{9}"
                       value={profPhoneEdit ?? user.phone ?? ''}
-                      onChange={(e) => setProfPhoneEdit(e.target.value)}
+                      onChange={(e) => setProfPhoneEdit(sanitizePhoneInput(e.target.value))}
                       style={{ width: '100%', padding: '9px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                     />
                   </div>

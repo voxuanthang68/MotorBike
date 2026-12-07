@@ -12,6 +12,7 @@ const ReturnInspection = require('../models/ReturnInspection');
 const DamageReport = require('../models/DamageReport');
 const RepairOrder = require('../models/RepairOrder');
 const { protect, authorize } = require('../middleware/auth');
+const { validatePhone } = require('../utils/phoneValidator');
 
 const DEFAULT_SPARE_PARTS = [
   { code: 'PT-OIL-01', name: 'Nhớt tổng hợp Motul Scooter Expert 10W40 (1L)', category: 'Động cơ & Dầu nhớt', unitPrice: 145000, laborFee: 20000, warranty: 'Định kỳ 2.500 km', stock: 42, compatible: 'Xe tay ga 110cc - 160cc' },
@@ -468,13 +469,18 @@ router.post('/customers', async (req, res) => {
     if (!fullName || !phone) {
       return res.status(400).json({ success: false, message: 'Vui lòng nhập họ tên và số điện thoại khách hàng.' });
     }
-    const existing = await User.findOne({ $or: [{ phone }, ...(email ? [{ email }] : [])] });
+    const phoneCheck = validatePhone(phone, { required: true });
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ success: false, message: phoneCheck.message });
+    }
+    const cleanPhone = phoneCheck.value;
+    const existing = await User.findOne({ $or: [{ phone: cleanPhone }, ...(email ? [{ email }] : [])] });
     if (existing) {
       return res.status(400).json({ success: false, message: 'Khách hàng với SĐT hoặc email này đã tồn tại.' });
     }
     const created = await User.create({
       fullName,
-      phone,
+      phone: cleanPhone,
       email: email || `cust_${Date.now()}@motobike.vn`,
       password: 'Customer@123',
       role: 'customer',
@@ -514,11 +520,19 @@ router.post('/customers', async (req, res) => {
 router.put('/customers/:id', async (req, res) => {
   try {
     const { fullName, phone, email, cccd, drivingLicense, drivingLicenseClass, address } = req.body;
+    let validatedPhone;
+    if (phone !== undefined) {
+      const phoneCheck = validatePhone(phone, { required: true });
+      if (!phoneCheck.valid) {
+        return res.status(400).json({ success: false, message: phoneCheck.message });
+      }
+      validatedPhone = phoneCheck.value;
+    }
     const updated = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'customer' },
       {
         ...(fullName !== undefined ? { fullName } : {}),
-        ...(phone !== undefined ? { phone } : {}),
+        ...(validatedPhone !== undefined ? { phone: validatedPhone } : {}),
         ...(email !== undefined ? { email } : {}),
         ...(cccd !== undefined ? { cccd } : {}),
         ...(drivingLicense !== undefined ? { drivingLicense } : {}),
@@ -713,13 +727,49 @@ router.put('/inspections/:id', async (req, res) => {
 router.post('/damage-reports', async (req, res) => {
   try {
     const { inspectionId, positions, overallSeverity, notes, customerAgreedSignature } = req.body;
-    const ins = inspectionId ? await ReturnInspection.findById(inspectionId) : null;
-    if (!ins) {
+    if (!inspectionId || !mongoose.Types.ObjectId.isValid(inspectionId)) {
       return res.status(400).json({ success: false, message: 'Biên bản hư hỏng phải gắn với một phiếu kiểm tra trả xe thực tế.' });
     }
+    const ins = await ReturnInspection.findById(inspectionId);
+    if (!ins) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy phiếu kiểm tra trả xe tương ứng.' });
+    }
+
+    const existingReport = await DamageReport.findOne({ inspection: ins._id });
+    if (existingReport) {
+      return res.status(409).json({
+        success: false,
+        message: `Phiếu kiểm tra ${ins.inspectionCode} đã được lập biên bản hư hỏng (${existingReport.code}) trước đó.`
+      });
+    }
+
+    if (!Array.isArray(positions) || positions.length === 0) {
+      return res.status(400).json({ success: false, message: 'Vui lòng ghi nhận ít nhất 1 vị trí hư hỏng.' });
+    }
+
+    const cleanedPositions = positions
+      .map((p, idx) => ({
+        id: p.id || `pos-${Date.now()}-${idx}`,
+        position: String(p.position || '').trim(),
+        severity: ['low', 'medium', 'high'].includes(p.severity) ? p.severity : 'medium',
+        description: String(p.description || '').trim(),
+        photo: p.photo || '',
+        suggestedAction: p.suggestedAction === 'replace' ? 'replace' : 'repair',
+        suggestedPartName: String(p.suggestedPartName || '').trim()
+      }))
+      .filter(p => p.position && p.description);
+
+    if (cleanedPositions.length === 0) {
+      return res.status(400).json({ success: false, message: 'Mỗi vị trí hư hỏng phải có tên vị trí và mô tả chi tiết.' });
+    }
+
+    const validSeverities = ['low', 'medium', 'high', 'critical'];
+    const resolvedSeverity = validSeverities.includes(overallSeverity)
+      ? overallSeverity
+      : (cleanedPositions.some(p => p.severity === 'high') ? 'high' : 'medium');
 
     const count = await DamageReport.countDocuments();
-    const code = `BBHH-2026-${String(count + 1).padStart(3, '0')}`;
+    const code = `BBHH-2026-${String(count + 1).padStart(3, '0')}-${String(Date.now()).slice(-2)}`;
 
     const report = await DamageReport.create({
       code,
@@ -734,9 +784,9 @@ router.post('/damage-reports', async (req, res) => {
       reportedAt: nowStamp(),
       inspector: req.user._id,
       inspectorName: req.user.fullName,
-      positions: Array.isArray(positions) ? positions : [],
-      overallSeverity: overallSeverity || 'medium',
-      notes: notes || ins.notes,
+      positions: cleanedPositions,
+      overallSeverity: resolvedSeverity,
+      notes: String(notes || ins.notes || '').trim(),
       status: 'confirmed',
       customerAgreedSignature: customerAgreedSignature !== false
     });
@@ -746,15 +796,31 @@ router.post('/damage-reports', async (req, res) => {
     ins.damageReport = report._id;
     await ins.save();
 
+    if (ins.booking) {
+      await Booking.findByIdAndUpdate(ins.booking, { returnStatus: 'inspected' });
+    }
     await Vehicle.findByIdAndUpdate(ins.vehicle, { status: 'broken' });
 
     await notifyRoleUsers(['owner', 'admin', 'receptionist'], {
       title: `Phát hiện hư hỏng ${code} (${ins.licensePlate})`,
-      message: `KTV ${req.user.fullName} lập biên bản hư hỏng cho xe ${ins.vehicleName} (Đơn ${ins.bookingCode}).`,
+      message: `KTV ${req.user.fullName} lập biên bản hư hỏng (${cleanedPositions.length} vị trí) cho xe ${ins.vehicleName} (Đơn ${ins.bookingCode}).`,
       type: 'alert',
       link: '/dashboard/bookings',
       data: { damageReportId: report._id, vehicleId: ins.vehicle }
     });
+
+    if (ins.customer) {
+      try {
+        await Notification.create({
+          recipient: ins.customer,
+          title: `Biên bản hư hỏng ${code} (${ins.licensePlate})`,
+          message: `Kỹ thuật viên đã ghi nhận ${cleanedPositions.length} vị trí hư hỏng cho đơn ${ins.bookingCode}. Bộ phận kỹ thuật sẽ sớm gửi báo giá chi tiết.`,
+          type: 'maintenance',
+          link: '/portal',
+          data: { damageReportId: report._id, bookingId: ins.booking }
+        });
+      } catch {}
+    }
 
     res.status(201).json({ success: true, message: `Đã lập biên bản ${code}!`, data: mapDamageReport(report) });
   } catch (error) {
@@ -786,6 +852,21 @@ router.post('/repairs', async (req, res) => {
     let dmg = null;
     if (damageReportId && mongoose.Types.ObjectId.isValid(damageReportId)) {
       dmg = await DamageReport.findById(damageReportId);
+      if (!dmg) {
+        return res.status(404).json({ success: false, message: 'Không tìm thấy biên bản hư hỏng tương ứng.' });
+      }
+      const dupFromDmg = await RepairOrder.findOne({ damageReport: dmg._id });
+      if (dmg.repairOrder || dupFromDmg) {
+        return res.status(409).json({
+          success: false,
+          message: `Biên bản ${dmg.code} đã được lập phiếu sửa chữa (${dupFromDmg?.code || 'trước đó'}). Mỗi biên bản chỉ được lập 1 phiếu.`
+        });
+      }
+    } else if (customerPhone !== undefined && String(customerPhone).trim() !== '') {
+      const phoneCheck = validatePhone(customerPhone, { required: false });
+      if (!phoneCheck.valid) {
+        return res.status(400).json({ success: false, message: phoneCheck.message });
+      }
     }
 
     const targetVehId = dmg?.vehicle || vehicleId;
@@ -794,6 +875,17 @@ router.post('/repairs', async (req, res) => {
     }
     const veh = await Vehicle.findById(targetVehId);
     if (!veh) return res.status(404).json({ success: false, message: 'Không tìm thấy phương tiện.' });
+
+    const existingOpenRepair = await RepairOrder.findOne({
+      vehicle: veh._id,
+      status: { $nin: ['completed', 'customer_rejected'] }
+    });
+    if (existingOpenRepair) {
+      return res.status(409).json({
+        success: false,
+        message: `Xe ${veh.licensePlate} hiện đã có phiếu sửa chữa ${existingOpenRepair.code} đang xử lý. Không thể lập thêm phiếu trùng cho cùng một xe.`
+      });
+    }
 
     const booking = bookingCode
       ? await Booking.findOne({ bookingCode }).select('_id customer')
@@ -828,8 +920,8 @@ router.post('/repairs', async (req, res) => {
       totalPartsPrice: Number(totalPartsPrice || 0),
       totalLaborFee: Number(totalLaborFee || 0),
       totalEstimatedCost: Number(totalEstimatedCost || 0),
-      status: status || (dmg ? 'waiting_approval' : 'waiting_quote'),
-      progressPercent: dmg ? 25 : 10,
+      status: status || 'waiting_quote',
+      progressPercent: status === 'waiting_approval' ? 25 : 10,
       technician: req.user._id,
       technicianName: req.user.fullName,
       technicianNotes: technicianNotes || '',

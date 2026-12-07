@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuthStore } from '@/store/authStore';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, sanitizePhoneInput, validatePhone } from '@/lib/phone';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -22,6 +23,11 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneErr = validatePhone(formData.phone, true);
+    if (phoneErr) {
+      toast.error(phoneErr);
+      return;
+    }
     if (formData.password !== formData.confirmPassword) {
       toast.error('Mật khẩu xác nhận không khớp!');
       return;
@@ -38,7 +44,7 @@ export default function RegisterPage() {
         password: formData.password,
       });
       toast.success('Đăng ký tài khoản thành công!');
-      router.push('/portal');
+      router.push('/');
     } catch (error: any) {
       toast.error(error.message || 'Đăng ký không thành công');
     }
@@ -190,11 +196,14 @@ export default function RegisterPage() {
               </label>
               <input
                 type="tel"
+                inputMode="numeric"
+                maxLength={PHONE_MAX_LENGTH}
+                pattern="0[0-9]{9}"
                 required
-                placeholder="Số điện thoại"
+                placeholder="Số điện thoại (10 chữ số, VD: 0905123456)"
                 className="eightcar-auth-input"
                 value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                onChange={(e) => setFormData({ ...formData, phone: sanitizePhoneInput(e.target.value) })}
               />
             </div>
 

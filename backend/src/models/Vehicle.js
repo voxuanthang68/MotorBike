@@ -18,7 +18,7 @@ const vehicleSchema = new mongoose.Schema({
   deposit: { type: Number, default: 0 },
   status: {
     type: String,
-    enum: ['available', 'rented', 'maintenance', 'broken', 'retired'],
+    enum: ['available', 'reserved', 'rented', 'maintenance', 'broken', 'retired'],
     default: 'available'
   },
   condition: {

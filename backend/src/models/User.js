@@ -1,10 +1,24 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { validatePhone } = require('../utils/phoneValidator');
 
 const userSchema = new mongoose.Schema({
   fullName: { type: String, required: true, trim: true },
   email: { type: String, required: true, unique: true, lowercase: true },
-  phone: { type: String, required: true },
+  phone: {
+    type: String,
+    required: [true, 'Vui lòng nhập số điện thoại.'],
+    trim: true,
+    validate: {
+      validator: function(v) {
+        if (!this.isNew && typeof this.isModified === 'function' && !this.isModified('phone')) {
+          return true;
+        }
+        return validatePhone(v, { required: true }).valid;
+      },
+      message: (props) => validatePhone(props.value, { required: true }).message
+    }
+  },
   password: { type: String, required: true, minlength: 6 },
   role: {
     type: String,
@@ -34,6 +48,14 @@ const userSchema = new mongoose.Schema({
   isBlacklisted: { type: Boolean, default: false },
   riskReason: String,
   notes: String,
+  documentType: {
+    type: String,
+    enum: ['cccd', 'passport'],
+    default: 'cccd'
+  },
+  nationality: String,
+  hotelAddress: String,
+  emergencyContact: String,
   cccd: String,
   cccdFrontImage: String,
   cccdBackImage: String,

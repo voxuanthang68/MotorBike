@@ -1,10 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
+const { validatePhone, validateCccd, validateDrivingLicense } = require('../utils/phoneValidator');
 const Contract = require('../models/Contract');
-const { protect } = require('../middleware/auth');
+const { protect, authorize } = require('../middleware/auth');
 
 router.use(protect);
+router.use(authorize('owner', 'admin', 'receptionist', 'support', 'technician', 'accountant'));
 
 // 1. GET /api/customers - List customers with filtering and pagination
 router.get('/', async (req, res) => {
@@ -155,11 +157,20 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Họ và tên khách hàng là bắt buộc.' });
     }
 
-    if (!phone || !phone.trim()) {
-      return res.status(400).json({ success: false, message: 'Số điện thoại khách hàng là bắt buộc.' });
+    const phoneCheck = validatePhone(phone, { required: true });
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ success: false, message: phoneCheck.message });
+    }
+    if (cccd !== undefined && String(cccd).trim() !== '') {
+      const cccdCheck = validateCccd(cccd, { required: false });
+      if (!cccdCheck.valid) return res.status(400).json({ success: false, message: cccdCheck.message });
+    }
+    if (drivingLicense !== undefined && String(drivingLicense).trim() !== '') {
+      const gplxCheck = validateDrivingLicense(drivingLicense, { required: false });
+      if (!gplxCheck.valid) return res.status(400).json({ success: false, message: gplxCheck.message });
     }
 
-    const cleanPhone = phone.trim();
+    const cleanPhone = phoneCheck.value;
     
     // Generate fallback email if not provided (e.g. for walk-in or phone-only customer)
     let cleanEmail = email && email.trim() ? email.trim().toLowerCase() : null;
@@ -245,7 +256,13 @@ router.put('/:id', async (req, res) => {
     }
 
     if (fullName) customer.fullName = fullName.trim();
-    if (phone) customer.phone = phone.trim();
+    if (phone !== undefined) {
+      const phoneCheck = validatePhone(phone, { required: true });
+      if (!phoneCheck.valid) {
+        return res.status(400).json({ success: false, message: phoneCheck.message });
+      }
+      customer.phone = phoneCheck.value;
+    }
     if (email) customer.email = email.trim().toLowerCase();
     if (customerType) {
       customer.customerType = customerType;
@@ -254,8 +271,24 @@ router.put('/:id', async (req, res) => {
       }
     }
     if (customerTier) customer.customerTier = customerTier;
-    if (cccd !== undefined) customer.cccd = cccd;
-    if (drivingLicense !== undefined) customer.drivingLicense = drivingLicense;
+    if (cccd !== undefined) {
+      if (String(cccd).trim() !== '') {
+        const cccdCheck = validateCccd(cccd, { required: false });
+        if (!cccdCheck.valid) return res.status(400).json({ success: false, message: cccdCheck.message });
+        customer.cccd = cccdCheck.value;
+      } else {
+        customer.cccd = '';
+      }
+    }
+    if (drivingLicense !== undefined) {
+      if (String(drivingLicense).trim() !== '') {
+        const gplxCheck = validateDrivingLicense(drivingLicense, { required: false });
+        if (!gplxCheck.valid) return res.status(400).json({ success: false, message: gplxCheck.message });
+        customer.drivingLicense = gplxCheck.value;
+      } else {
+        customer.drivingLicense = '';
+      }
+    }
     if (drivingLicenseClass !== undefined) customer.drivingLicenseClass = drivingLicenseClass;
     if (address !== undefined) customer.address = address;
     if (riskReason !== undefined) customer.riskReason = riskReason;

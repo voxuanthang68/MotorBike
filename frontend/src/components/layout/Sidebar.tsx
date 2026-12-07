@@ -24,6 +24,7 @@ const navItems: NavItem[] = [
   { href: '/dashboard/customers', label: 'Khách hàng', icon: '👥', roles: ['owner', 'admin', 'receptionist', 'support', 'accountant'] },
   { href: '/dashboard/notifications', label: 'Thông báo', icon: '🔔', roles: ['owner', 'admin', 'receptionist', 'support', 'accountant'] },
   { href: '/dashboard/payments', label: 'Thanh toán', icon: '💰', roles: ['owner', 'admin', 'accountant', 'receptionist'] },
+  { href: '/dashboard/promotions', label: 'Khuyến mãi', icon: '🎁', roles: ['owner', 'admin', 'receptionist', 'accountant'] },
   { href: '/dashboard/maintenance', label: 'Bảo trì & Sửa chữa', icon: '🔧', roles: ['owner', 'admin', 'technician'] },
   { href: '/dashboard/reports', label: 'Báo cáo & Thống kê', icon: '📈', roles: ['owner', 'admin', 'accountant'] },
   { href: '/dashboard/tickets', label: 'Hỗ trợ khách hàng', icon: '🎫', roles: ['owner', 'admin', 'support'] },
@@ -108,10 +109,11 @@ export default function Sidebar() {
   const isOwner = userRole === 'owner';
   const moduleForPath = (href: string) => (href === '/dashboard' || href === '/dashboard/today') ? 'dashboard' : href.replace('/dashboard/', '');
 
-  // For Store Owner: ONLY show the 5 requested items
+  // For Store Owner: core management items including Promotions
   const ownerNavItems: NavItem[] = [
     { href: '/dashboard', label: 'Tổng quan & Doanh thu', icon: '📊' },
     { href: '/dashboard/vehicles', label: 'Quản lý xe & Giá thuê', icon: '🏍️' },
+    { href: '/dashboard/promotions', label: 'Khuyến mãi & Mã giảm giá', icon: '🎁' },
     { href: '/dashboard/users', label: 'Quản lý nhân viên', icon: '👥' },
     { href: '/dashboard/payments', label: 'Doanh thu', icon: '💰' },
     { href: '/dashboard/reports', label: 'Báo cáo & Thống kê', icon: '📈' },

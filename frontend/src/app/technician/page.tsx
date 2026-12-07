@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import toast from 'react-hot-toast';
 import api from '@/lib/api';
+import { PHONE_MAX_LENGTH, sanitizePhoneInput, displayCleanInt, parseCleanInt } from '@/lib/phone';
 import { handleImageError, resolveMediaUrl, VEHICLE_IMAGE_FALLBACK } from '@/lib/media';
 import {
   LayoutGrid,
@@ -234,10 +235,13 @@ export default function TechnicianPortalPage() {
   const [dmgPositionsList, setDmgPositionsList] = useState<DamagePosition[]>([]);
   const [dmgNotes, setDmgNotes] = useState('');
   const [dmgOverallSeverity, setDmgOverallSeverity] = useState<'low' | 'medium' | 'high' | 'critical'>('medium');
+  const [dmgCustomerAgreed, setDmgCustomerAgreed] = useState(true);
+  const [savingDamageReport, setSavingDamageReport] = useState(false);
 
   // Create Repair Quote Modal (from BBHH)
   const [repSelectedParts, setRepSelectedParts] = useState<{ partId: string; quantity: number }[]>([]);
   const [repSolutionText, setRepSolutionText] = useState('');
+  const [savingRepairOrder, setSavingRepairOrder] = useState(false);
 
   const displayTechName = user?.fullName || profName || 'Kỹ thuật viên';
   const techInitials = useMemo(() => {
@@ -550,6 +554,12 @@ export default function TechnicianPortalPage() {
   };
 
   const handleOpenDamageReportFromInspection = (ins: ReturnInspectionItem) => {
+    if (ins.hasDamageReport) {
+      toast.error(`Phiếu kiểm tra ${ins.inspectionCode} đã được lập biên bản hư hỏng trước đó.`);
+      setActiveTab('damage_management');
+      return;
+    }
+
     const fromChecklist: DamagePosition[] = ins.checklist
       .filter(c => c.status === 'damage' || c.status === 'check')
       .map((c, idx) => ({
@@ -586,25 +596,109 @@ export default function TechnicianPortalPage() {
     }
 
     const updatedIns: ReturnInspectionItem = { ...ins, status: 'damaged' };
-    handleUpdateInspection(updatedIns);
     setDmgPositionsList(combined);
     setDmgOverallSeverity(combined.some(p => p.severity === 'high') ? 'high' : 'medium');
     setDmgNotes(ins.notes || 'Khách hàng xác nhận các vị trí hư hỏng phát hiện khi trả xe.');
+    setDmgCustomerAgreed(true);
     setShowCreateDamageReportModal(updatedIns);
+  };
+
+  const handleUploadDamagePosPhoto = (posId: string, file?: File) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Ảnh minh chứng không được vượt quá 5MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      setDmgPositionsList(prev => prev.map(p => (p.id === posId ? { ...p, photo: dataUrl } : p)));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePrintDamageReport = (dmg: DamageReportItem) => {
+    const sevLabel = (s: string) =>
+      s === 'critical' ? 'Nghiêm trọng' : s === 'high' ? 'Nặng' : s === 'low' ? 'Nhẹ' : 'Trung bình';
+    const rowsHtml = dmg.positions
+      .map(
+        (p, i) => `<tr>
+          <td style="text-align:center">${i + 1}</td>
+          <td><strong>${p.position}</strong></td>
+          <td style="text-align:center">${sevLabel(p.severity)}</td>
+          <td>${p.description}</td>
+          <td>${p.suggestedAction === 'replace' ? 'Thay mới' : 'Sửa chữa'}${p.suggestedPartName ? ` (${p.suggestedPartName})` : ''}</td>
+        </tr>`
+      )
+      .join('');
+    const html = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8" /><title>Biên bản hư hỏng ${dmg.code}</title>
+      <style>
+        body { font-family: 'Times New Roman', serif; color: #0f172a; padding: 28px 36px; line-height: 1.5; }
+        .center { text-align: center; }
+        h2 { margin: 12px 0 4px; font-size: 20px; text-transform: uppercase; }
+        table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13.5px; }
+        th, td { border: 1px solid #334155; padding: 7px 9px; vertical-align: top; }
+        th { background: #f1f5f9; }
+        .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin: 14px 0; font-size: 14px; }
+        .signs { display: grid; grid-template-columns: 1fr 1fr; margin-top: 34px; text-align: center; font-size: 14px; }
+      </style></head><body>
+      <div class="center">
+        <div><strong>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</strong></div>
+        <div>Độc lập – Tự do – Hạnh phúc</div>
+        <hr style="width:180px;margin:6px auto" />
+        <h2>BIÊN BẢN GHI NHẬN HƯ HỎNG PHƯƠNG TIỆN</h2>
+        <div>Số biên bản: <strong>${dmg.code}</strong> • Ngày lập: ${dmg.reportedAt}</div>
+      </div>
+      <div class="meta">
+        <div><strong>Đơn vị cho thuê:</strong> Hệ thống cho thuê xe máy XTBike</div>
+        <div><strong>Mã đơn thuê:</strong> ${dmg.bookingCode}</div>
+        <div><strong>Khách hàng:</strong> ${dmg.customerName}</div>
+        <div><strong>Số điện thoại:</strong> ${dmg.customerPhone || '---'}</div>
+        <div><strong>Phương tiện:</strong> ${dmg.vehicleName} (${dmg.licensePlate})</div>
+        <div><strong>Mức độ tổng thể:</strong> ${sevLabel(dmg.overallSeverity)}</div>
+        <div><strong>Kỹ thuật viên kiểm định:</strong> ${dmg.inspectorName}</div>
+        <div><strong>Xác nhận khách hàng:</strong> ${dmg.customerAgreedSignature ? 'Đã xác nhận đồng ý' : 'Chờ xác nhận'}</div>
+      </div>
+      <table>
+        <thead><tr><th style="width:42px">STT</th><th>Vị trí hư hỏng</th><th style="width:95px">Mức độ</th><th>Mô tả chi tiết</th><th>Phương án đề xuất</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <div><strong>Ghi chú &amp; ý kiến hai bên:</strong> ${dmg.notes || 'Không có ghi chú thêm.'}</div>
+      <div class="signs">
+        <div><strong>ĐẠI DIỆN KỸ THUẬT VIÊN</strong><br/><em>(Ký và ghi rõ họ tên)</em><br/><br/><br/><br/>${dmg.inspectorName}</div>
+        <div><strong>KHÁCH HÀNG THUÊ XE</strong><br/><em>(Ký và ghi rõ họ tên)</em><br/><br/><br/><br/>${dmg.customerName}</div>
+      </div>
+      <script>window.onload = () => { window.print(); };</script>
+    </body></html>`;
+    const win = window.open('', '_blank', 'width=900,height=720');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    } else {
+      toast.error('Trình duyệt đang chặn cửa sổ in. Vui lòng cho phép pop-up.');
+    }
   };
 
   const handleSaveDamageReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!showCreateDamageReportModal) return;
+    if (!showCreateDamageReportModal || savingDamageReport) return;
+
+    const invalidPos = dmgPositionsList.find(p => !p.position.trim() || !p.description.trim());
+    if (dmgPositionsList.length === 0 || invalidPos) {
+      toast.error('Vui lòng nhập đầy đủ tên vị trí và mô tả chi tiết cho từng mục hư hỏng.');
+      return;
+    }
 
     const ins = showCreateDamageReportModal;
     try {
+      setSavingDamageReport(true);
       const res = await api.post('/technician/damage-reports', {
         inspectionId: ins.id,
         positions: dmgPositionsList,
         overallSeverity: dmgOverallSeverity,
-        notes: dmgNotes || 'Khách hàng đã ký xác nhận biên bản hư hỏng.',
-        customerAgreedSignature: true
+        notes: dmgNotes.trim() || 'Khách hàng đã kiểm tra và xác nhận biên bản hư hỏng.',
+        customerAgreedSignature: dmgCustomerAgreed
       });
       const newReport: DamageReportItem = res.data.data;
       setReturnInspections(prev =>
@@ -612,16 +706,19 @@ export default function TechnicianPortalPage() {
       );
       setDamageReports(prev => [newReport, ...prev]);
       setShowCreateDamageReportModal(null);
+      setActiveTab('damage_management');
       toast.success(`Đã lập Biên bản hư hỏng ${newReport.code}!`);
       loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Lỗi khi lưu biên bản hư hỏng');
+    } finally {
+      setSavingDamageReport(false);
     }
   };
 
   const handleSaveRepairOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!showCreateRepairModal) return;
+    if (!showCreateRepairModal || savingRepairOrder) return;
 
     const dmg = showCreateRepairModal;
     const partsLines: RepairPartLine[] = modalQuoteCalc.lines.map((l: any) => ({
@@ -640,6 +737,7 @@ export default function TechnicianPortalPage() {
     const laborFee = modalQuoteCalc.laborPrice || 150000;
 
     try {
+      setSavingRepairOrder(true);
       const res = await api.post('/technician/repairs', {
         damageReportId: dmg.id,
         vehicleId: dmg.vehicleId,
@@ -652,7 +750,7 @@ export default function TechnicianPortalPage() {
         totalPartsPrice: partsPrice,
         totalLaborFee: laborFee,
         totalEstimatedCost: partsPrice + laborFee,
-        status: 'waiting_approval',
+        status: 'waiting_quote',
         damageItems: dmg.positions.map(p => ({
           id: p.id,
           title: p.position,
@@ -681,6 +779,8 @@ export default function TechnicianPortalPage() {
       loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Lỗi khi tạo phiếu sửa chữa');
+    } finally {
+      setSavingRepairOrder(false);
     }
   };
 
@@ -2059,14 +2159,17 @@ export default function TechnicianPortalPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    const fallbackIns = returnInspections.find(i => i.id === activeInspectionId) || returnInspections[0];
-                    if (fallbackIns) handleOpenDamageReportFromInspection(fallbackIns);
-                    else toast.error('Cần tiếp nhận và kiểm tra xe khách trả trước khi lập biên bản hư hỏng');
+                    const eligibleIns =
+                      returnInspections.find(i => !i.hasDamageReport && i.id === activeInspectionId) ||
+                      returnInspections.find(i => !i.hasDamageReport);
+                    if (eligibleIns) handleOpenDamageReportFromInspection(eligibleIns);
+                    else if (returnInspections.length > 0) toast.error('Tất cả phiếu kiểm tra hiện có đều đã lập biên bản hư hỏng.');
+                    else toast.error('Cần tiếp nhận và kiểm tra xe khách trả trước khi lập biên bản hư hỏng.');
                   }}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#dc2626', color: '#ffffff', border: 'none', padding: '9px 16px', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
                 >
                   <Plus size={15} />
-                  <span>Lập biên bản từ phiếu kiểm tra</span>
+                  <span>Lập biên bản hư hỏng</span>
                 </button>
               </div>
 
@@ -2129,19 +2232,31 @@ export default function TechnicianPortalPage() {
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              const linkedIns = returnInspections.find(i => i.id === dmg.inspectionId || i.bookingCode === dmg.bookingCode);
+                              const beforeImgs = linkedIns?.deliveryImages?.length ? linkedIns.deliveryImages : [SAMPLE_PHOTOS.cleanFront];
+                              const afterImgs = dmg.positions.map(p => p.photo).filter(Boolean) as string[];
                               setShowPhotoCompareModal({
                                 title: `Ảnh hiện trạng hư hỏng ${dmg.code}`,
                                 subtitle: `${dmg.vehicleName} (${dmg.licensePlate}) • KH: ${dmg.customerName}`,
-                                beforeImgs: [SAMPLE_PHOTOS.cleanFront],
-                                afterImgs: dmg.positions.map(p => p.photo || SAMPLE_PHOTOS.damageScratched),
+                                beforeImgs,
+                                afterImgs: afterImgs.length > 0 ? afterImgs : (linkedIns?.returnImages?.length ? linkedIns.returnImages : [SAMPLE_PHOTOS.damageScratched]),
                                 notes: dmg.notes
-                              })
-                            }
+                              });
+                            }}
                             style={{ padding: '7px 12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '12px', fontWeight: 700, color: '#334155', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                           >
                             <Camera size={13} />
                             <span>Xem ảnh đối chứng</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handlePrintDamageReport(dmg)}
+                            style={{ padding: '7px 12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '12px', fontWeight: 700, color: '#0f172a', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                          >
+                            <Printer size={13} />
+                            <span>In biên bản</span>
                           </button>
 
                           {dmg.status === 'confirmed' ? (
@@ -2824,7 +2939,7 @@ export default function TechnicianPortalPage() {
                     </div>
                     <div>
                       <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Số điện thoại</label>
-                      <input type="text" value={profPhone} onChange={e => setProfPhone(e.target.value)} required style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+                      <input type="tel" inputMode="numeric" maxLength={PHONE_MAX_LENGTH} pattern="0[0-9]{9}" value={profPhone} onChange={e => setProfPhone(sanitizePhoneInput(e.target.value))} required style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
                     </div>
                     <div>
                       <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Email</label>
@@ -2985,11 +3100,11 @@ export default function TechnicianPortalPage() {
                       </div>
                       <div>
                         <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Odo khi trả *</label>
-                        <input type="number" required value={newInsOdo} onChange={e => setNewInsOdo(Number(e.target.value))} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+                        <input type="text" inputMode="numeric" required placeholder="VD: 12500" value={displayCleanInt(newInsOdo)} onChange={e => setNewInsOdo(parseCleanInt(e.target.value, 7))} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
                       </div>
                       <div>
                         <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Nhiên liệu (%)</label>
-                        <input type="number" min={0} max={100} value={newInsFuelLevel} onChange={e => setNewInsFuelLevel(Math.min(100, Math.max(0, Number(e.target.value))))} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+                        <input type="text" inputMode="numeric" placeholder="0 - 100" value={displayCleanInt(newInsFuelLevel)} onChange={e => setNewInsFuelLevel(Math.min(100, parseCleanInt(e.target.value, 3)))} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
                       </div>
                     </div>
 
@@ -3017,55 +3132,173 @@ export default function TechnicianPortalPage() {
           ======================================================== */}
       {showCreateDamageReportModal && (
         <div onClick={() => setShowCreateDamageReportModal(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.75)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 120, padding: '16px' }}>
-          <form onSubmit={handleSaveDamageReport} onClick={e => e.stopPropagation()} style={{ background: '#ffffff', borderRadius: '18px', padding: '24px', maxWidth: '660px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
+          <form onSubmit={handleSaveDamageReport} onClick={e => e.stopPropagation()} style={{ background: '#ffffff', borderRadius: '18px', padding: '24px', maxWidth: '720px', width: '100%', maxHeight: '92vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
               <div>
-                <h3 style={{ fontSize: '17px', fontWeight: 900, color: '#0f172a', margin: 0 }}>Lập biên bản kiểm tra & ghi nhận hư hỏng</h3>
-                <div style={{ fontSize: '12px', color: '#64748b' }}>
-                  Đơn: {showCreateDamageReportModal.bookingCode} • {showCreateDamageReportModal.vehicleName} ({showCreateDamageReportModal.licensePlate})
+                <h3 style={{ fontSize: '17px', fontWeight: 900, color: '#0f172a', margin: 0 }}>Lập biên bản kiểm tra &amp; ghi nhận hư hỏng</h3>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  Đơn: <strong>{showCreateDamageReportModal.bookingCode}</strong> • {showCreateDamageReportModal.vehicleName} ({showCreateDamageReportModal.licensePlate}) • KH: {showCreateDamageReportModal.customerName}
                 </div>
               </div>
               <button type="button" onClick={() => setShowCreateDamageReportModal(null)} style={{ background: '#f8fafc', border: 'none', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer' }}><X size={16} /></button>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {/* Chọn phiếu kiểm tra & Mức độ tổng thể */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: '10px', background: '#f8fafc', padding: '12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Phiếu kiểm tra trả xe *</label>
+                  <select
+                    value={showCreateDamageReportModal.id}
+                    onChange={e => {
+                      const picked = returnInspections.find(i => i.id === e.target.value);
+                      if (picked) handleOpenDamageReportFromInspection(picked);
+                    }}
+                    style={{ width: '100%', padding: '7px 9px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#ffffff' }}
+                  >
+                    {returnInspections
+                      .filter(i => !i.hasDamageReport || i.id === showCreateDamageReportModal.id)
+                      .map(i => (
+                        <option key={i.id} value={i.id}>
+                          {i.inspectionCode} • {i.bookingCode} • {i.licensePlate} ({i.customerName})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Mức độ hư hỏng tổng thể *</label>
+                  <select
+                    value={dmgOverallSeverity}
+                    onChange={e => setDmgOverallSeverity(e.target.value as any)}
+                    style={{ width: '100%', padding: '7px 9px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#ffffff', fontWeight: 700, color: dmgOverallSeverity === 'high' || dmgOverallSeverity === 'critical' ? '#dc2626' : '#0f172a' }}
+                  >
+                    <option value="low">Nhẹ (trầy xước nhỏ)</option>
+                    <option value="medium">Trung bình (cần sửa chữa)</option>
+                    <option value="high">Nặng (cần thay linh kiện)</option>
+                    <option value="critical">Nghiêm trọng (hư hại lớn)</option>
+                  </select>
+                </div>
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>Vị trí hư hỏng ({dmgPositionsList.length})</span>
+                <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>Danh sách vị trí hư hỏng ({dmgPositionsList.length})</span>
                 <button
                   type="button"
-                  onClick={() => setDmgPositionsList([...dmgPositionsList, { id: `pos-${Date.now()}`, position: 'Cụm đèn pha trước', severity: 'medium', description: 'Nứt nhẹ viền mica', photo: SAMPLE_PHOTOS.damageBrokenLight, suggestedAction: 'replace', suggestedPartName: 'Cụm đèn pha LED' }])}
-                  style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #bfdbfe', background: '#eff6ff', color: '#2563eb', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                  onClick={() =>
+                    setDmgPositionsList([
+                      ...dmgPositionsList,
+                      {
+                        id: `pos-${Date.now()}`,
+                        position: '',
+                        severity: 'medium',
+                        description: '',
+                        photo: showCreateDamageReportModal.returnImages[0] || '',
+                        suggestedAction: 'repair',
+                        suggestedPartName: ''
+                      }
+                    ])
+                  }
+                  style={{ padding: '5px 11px', borderRadius: '7px', border: '1px solid #bfdbfe', background: '#eff6ff', color: '#2563eb', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                 >
-                  + Thêm vị trí
+                  + Thêm vị trí hư hỏng
                 </button>
               </div>
 
               {dmgPositionsList.map((pos, idx) => (
                 <div key={pos.id} style={{ background: '#f8fafc', padding: '12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                     <span style={{ fontSize: '12px', fontWeight: 800, color: '#dc2626' }}>Vị trí #{idx + 1}</span>
                     {dmgPositionsList.length > 1 && (
-                      <button type="button" onClick={() => setDmgPositionsList(dmgPositionsList.filter(p => p.id !== pos.id))} style={{ border: 'none', background: 'none', color: '#dc2626', fontSize: '12px', cursor: 'pointer' }}>Xóa</button>
+                      <button type="button" onClick={() => setDmgPositionsList(dmgPositionsList.filter(p => p.id !== pos.id))} style={{ border: 'none', background: 'none', color: '#dc2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>Xóa</button>
                     )}
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px', marginBottom: '6px' }}>
-                    <input type="text" value={pos.position} onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, position: e.target.value } : p)))} style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px' }} />
-                    <select value={pos.severity} onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, severity: e.target.value as any } : p)))} style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#ffffff' }}>
-                      <option value="low">Nhẹ</option>
-                      <option value="medium">Trung bình</option>
-                      <option value="high">Nặng</option>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.9fr', gap: '8px', marginBottom: '8px' }}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Tên vị trí (VD: Yếm trước phải, Gương trái...)"
+                      value={pos.position}
+                      onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, position: e.target.value } : p)))}
+                      style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', boxSizing: 'border-box' }}
+                    />
+                    <select
+                      value={pos.severity}
+                      onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, severity: e.target.value as any } : p)))}
+                      style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#ffffff' }}
+                    >
+                      <option value="low">Mức độ: Nhẹ</option>
+                      <option value="medium">Mức độ: Trung bình</option>
+                      <option value="high">Mức độ: Nặng</option>
                     </select>
                   </div>
-                  <input type="text" value={pos.description} onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, description: e.target.value } : p)))} style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px' }} />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '8px', marginBottom: '8px' }}>
+                    <select
+                      value={pos.suggestedAction || 'repair'}
+                      onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, suggestedAction: e.target.value as 'repair' | 'replace' } : p)))}
+                      style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', background: '#ffffff' }}
+                    >
+                      <option value="repair">Đề xuất: Sửa chữa / phục hồi</option>
+                      <option value="replace">Đề xuất: Thay mới linh kiện</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Phụ tùng / hạng mục dự kiến (tùy chọn)"
+                      value={pos.suggestedPartName || ''}
+                      onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, suggestedPartName: e.target.value } : p)))}
+                      style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Mô tả chi tiết tình trạng hư hỏng *"
+                    value={pos.description}
+                    onChange={e => setDmgPositionsList(dmgPositionsList.map(p => (p.id === pos.id ? { ...p, description: e.target.value } : p)))}
+                    style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px', marginBottom: '8px', boxSizing: 'border-box' }}
+                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    {pos.photo && (
+                      <img
+                        src={resolveUrl(pos.photo)}
+                        alt={pos.position || 'Ảnh hư hỏng'}
+                        onError={handleImageError()}
+                        style={{ width: '54px', height: '54px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #cbd5e1' }}
+                      />
+                    )}
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '12px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                      <Camera size={13} />
+                      <span>{pos.photo ? 'Đổi ảnh minh chứng' : 'Tải ảnh minh chứng'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={e => handleUploadDamagePosPhoto(pos.id, e.target.files?.[0])}
+                      />
+                    </label>
+                  </div>
                 </div>
               ))}
 
-              <textarea rows={2} value={dmgNotes} onChange={e => setDmgNotes(e.target.value)} placeholder="Ý kiến khách hàng và ghi chú biên bản..." style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Ghi chú &amp; ý kiến hai bên</label>
+                <textarea rows={2} value={dmgNotes} onChange={e => setDmgNotes(e.target.value)} placeholder="Ý kiến khách hàng và ghi chú biên bản..." style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }} />
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#0f172a', cursor: 'pointer', background: '#fef2f2', padding: '10px 12px', borderRadius: '8px', border: '1px solid #fecaca' }}>
+                <input
+                  type="checkbox"
+                  checked={dmgCustomerAgreed}
+                  onChange={e => setDmgCustomerAgreed(e.target.checked)}
+                />
+                <span>Khách hàng đã kiểm tra thực tế và đồng ý xác nhận biên bản hư hỏng này</span>
+              </label>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
               <button type="button" onClick={() => setShowCreateDamageReportModal(null)} style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>Hủy</button>
-              <button type="submit" style={{ padding: '8px 18px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>Lưu biên bản hư hỏng</button>
+              <button type="submit" disabled={savingDamageReport} style={{ padding: '8px 18px', borderRadius: '8px', border: 'none', background: savingDamageReport ? '#94a3b8' : '#dc2626', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: savingDamageReport ? 'not-allowed' : 'pointer' }}>
+                {savingDamageReport ? 'Đang lưu...' : 'Lưu biên bản hư hỏng'}
+              </button>
             </div>
           </form>
         </div>
@@ -3119,7 +3352,9 @@ export default function TechnicianPortalPage() {
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
               <button type="button" onClick={() => setShowCreateRepairModal(null)} style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #e2e8f0', background: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>Hủy</button>
-              <button type="submit" style={{ padding: '8px 18px', borderRadius: '8px', border: 'none', background: '#2563eb', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}>Tạo phiếu sửa chữa →</button>
+              <button type="submit" disabled={savingRepairOrder} style={{ padding: '8px 18px', borderRadius: '8px', border: 'none', background: savingRepairOrder ? '#94a3b8' : '#2563eb', color: '#ffffff', fontSize: '12.5px', fontWeight: 700, cursor: savingRepairOrder ? 'not-allowed' : 'pointer' }}>
+                {savingRepairOrder ? 'Đang tạo phiếu...' : 'Tạo phiếu sửa chữa →'}
+              </button>
             </div>
           </form>
         </div>

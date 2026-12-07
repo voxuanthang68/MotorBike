@@ -9,6 +9,18 @@ import { useAuthStore } from '@/store/authStore';
 import VietQrPaymentBox, { QrSessionData } from '@/components/payment/VietQrPaymentBox';
 import StandardRentalContractDocument, { mapContractToStandardData } from '@/components/contract/StandardRentalContractDocument';
 import { handleImageError, PHOTO_IMAGE_FALLBACK, resolveMediaUrl, resolveVehicleImage } from '@/lib/media';
+import {
+  CCCD_LENGTH,
+  GPLX_LENGTH,
+  sanitizeCccdInput,
+  sanitizeGplxInput,
+  sanitizeIdpInput,
+  sanitizePassportInput,
+  validateCccd,
+  validateGplx,
+  validateIdp,
+  validatePassport,
+} from '@/lib/phone';
 
 function playNotificationSound() {
   try {
@@ -145,8 +157,38 @@ export default function CustomerPortalPage() {
     drivingLicenseFrontImage: user?.drivingLicenseFrontImage || '',
     drivingLicenseBackImage: user?.drivingLicenseBackImage || '',
   });
+  const [profileDocType, setProfileDocType] = useState<'cccd' | 'passport'>(
+    user?.documentType === 'passport' ? 'passport' : 'cccd'
+  );
+  const [profileAddress, setProfileAddress] = useState(user?.address || '');
+  const [profileCccd, setProfileCccd] = useState(user?.cccd || '');
+  const [profileLicense, setProfileLicense] = useState(user?.drivingLicense || '');
+  const [profileLicenseClass, setProfileLicenseClass] = useState(user?.drivingLicenseClass || 'A1');
+  const [profileNationality, setProfileNationality] = useState(user?.nationality || '');
+  const [profileHotelAddress, setProfileHotelAddress] = useState(user?.hotelAddress || '');
+  const [profileEmergencyContact, setProfileEmergencyContact] = useState(user?.emergencyContact || '');
   const [savingDocuments, setSavingDocuments] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    const nextDocType: 'cccd' | 'passport' = user.documentType === 'passport' ? 'passport' : 'cccd';
+    setProfileDocType(nextDocType);
+    setProfileAddress(user.address || '');
+    setProfileCccd(user.cccd || '');
+    setProfileLicense(user.drivingLicense || '');
+    setProfileLicenseClass(user.drivingLicenseClass || 'A1');
+    setProfileNationality(user.nationality || '');
+    setProfileHotelAddress(user.hotelAddress || '');
+    setProfileEmergencyContact(user.emergencyContact || '');
+    setDocumentImages({
+      cccdFrontImage: user.cccdFrontImage || '',
+      cccdBackImage: user.cccdBackImage || '',
+      drivingLicenseFrontImage: user.drivingLicenseFrontImage || '',
+      drivingLicenseBackImage: user.drivingLicenseBackImage || '',
+    });
+  }, [user]);
 
   useEffect(() => {
     try {
@@ -154,6 +196,18 @@ export default function CustomerPortalPage() {
       if (saved) setFavoriteIds(JSON.parse(saved));
     } catch (e) {}
   }, []);
+
+  const { data: publicPromotions = [], isLoading: loadingPromos } = useQuery<any[]>({
+    queryKey: ['portal-public-promotions'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/promotions/public');
+        return Array.isArray(res.data?.data) ? res.data.data : [];
+      } catch {
+        return [];
+      }
+    },
+  });
 
   useEffect(() => {
     if (!showPortalNotifs) return;
@@ -451,14 +505,106 @@ export default function CustomerPortalPage() {
     reader.readAsDataURL(file);
   };
 
+  const handleAvatarUpload = (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG, WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Ảnh đại diện không được vượt quá 5MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      setUploadingAvatar(true);
+      try {
+        const res = await api.put('/users/profile', { avatar: dataUrl });
+        if (res.data?.data) setUser(res.data.data);
+        toast.success('Đã cập nhật ảnh đại diện cá nhân!');
+      } catch (error: any) {
+        toast.error(error.response?.data?.message || 'Không thể cập nhật ảnh đại diện.');
+      } finally {
+        setUploadingAvatar(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const isProfilePassport = profileDocType === 'passport';
+  const savedProfileDocType: 'cccd' | 'passport' = user?.documentType === 'passport' ? 'passport' : 'cccd';
+  const isProfileVerified = Boolean(
+    user &&
+    (savedProfileDocType === 'passport'
+      ? !validatePassport(user.cccd || '', true) &&
+        !validateIdp(user.drivingLicense || '', true) &&
+        Boolean(user.hotelAddress?.trim()) &&
+        Boolean(user.emergencyContact?.trim())
+      : !validateCccd(user.cccd || '', true) &&
+        !validateGplx(user.drivingLicense || '', true)) &&
+    user.cccdFrontImage &&
+    user.cccdBackImage &&
+    user.drivingLicenseFrontImage &&
+    user.drivingLicenseBackImage
+  );
+
   const saveDocuments = async () => {
+    const idErr = isProfilePassport
+      ? validatePassport(profileCccd, true)
+      : validateCccd(profileCccd, true);
+    if (idErr) return toast.error(idErr);
+
+    const licenseErr = isProfilePassport
+      ? validateIdp(profileLicense, true)
+      : validateGplx(profileLicense, true);
+    if (licenseErr) return toast.error(licenseErr);
+
+    if (isProfilePassport) {
+      if (!profileHotelAddress.trim()) {
+        return toast.error('Vui lòng nhập địa chỉ Khách sạn / Homestay lưu trú.');
+      }
+      if (!profileEmergencyContact.trim()) {
+        return toast.error('Vui lòng nhập liên hệ khẩn cấp (WhatsApp/Email/SĐT).');
+      }
+    }
+
+    if (!documentImages.cccdFrontImage || !documentImages.cccdBackImage) {
+      return toast.error(
+        isProfilePassport
+          ? 'Vui lòng tải lên đầy đủ ảnh Trang thông tin Hộ chiếu và Trang Visa/Nhập cảnh.'
+          : 'Vui lòng tải lên đầy đủ ảnh CCCD mặt trước và mặt sau.'
+      );
+    }
+    if (!documentImages.drivingLicenseFrontImage || !documentImages.drivingLicenseBackImage) {
+      return toast.error(
+        isProfilePassport
+          ? 'Vui lòng tải lên đầy đủ ảnh 2 mặt Bằng lái Quốc tế (IDP).'
+          : 'Vui lòng tải lên đầy đủ ảnh GPLX mặt trước và mặt sau.'
+      );
+    }
+
     setSavingDocuments(true);
     try {
-      const res = await api.put('/users/profile', documentImages);
+      const res = await api.put('/users/profile', {
+        address: profileAddress.trim(),
+        documentType: profileDocType,
+        nationality: isProfilePassport ? profileNationality.trim() : 'Việt Nam',
+        hotelAddress: profileHotelAddress.trim(),
+        emergencyContact: profileEmergencyContact.trim(),
+        cccd: isProfilePassport ? sanitizePassportInput(profileCccd) : sanitizeCccdInput(profileCccd),
+        drivingLicense: isProfilePassport ? sanitizeIdpInput(profileLicense) : sanitizeGplxInput(profileLicense),
+        drivingLicenseClass: profileLicenseClass,
+        ...documentImages,
+      });
       setUser(res.data.data);
-      toast.success('Đã lưu ảnh CCCD và GPLX vào hồ sơ.');
+      toast.success(
+        isProfilePassport
+          ? 'Đã cập nhật hồ sơ Hộ chiếu & IDP thành công!'
+          : 'Đã cập nhật hồ sơ CCCD & GPLX thành công!'
+      );
     } catch (error: any) {
-      toast.error(error.response?.data?.message || 'Không thể lưu giấy tờ.');
+      toast.error(error.response?.data?.message || 'Không thể lưu hồ sơ giấy tờ.');
     } finally {
       setSavingDocuments(false);
     }
@@ -1592,7 +1738,7 @@ export default function CustomerPortalPage() {
 
           {/* ========== PROFILE ========== */}
           {activeMenu === 'profile' && (
-            <div style={{ maxWidth: '720px' }}>
+            <div style={{ width: '100%' }}>
               <div
                 style={{
                   background: '#ffffff',
@@ -1604,7 +1750,7 @@ export default function CustomerPortalPage() {
                 {/* Profile header */}
                 <div
                   style={{
-                    padding: '32px',
+                    padding: '24px 32px',
                     background: `linear-gradient(135deg, ${TEAL} 0%, ${TEAL_DARK} 100%)`,
                     color: '#ffffff',
                     display: 'flex',
@@ -1612,102 +1758,419 @@ export default function CustomerPortalPage() {
                     gap: '20px',
                   }}
                 >
-                  <div
-                    style={{
-                      width: '72px',
-                      height: '72px',
-                      borderRadius: '50%',
-                      background: 'rgba(255,255,255,0.25)',
-                      border: '3px solid rgba(255,255,255,0.4)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontWeight: 900,
-                      fontSize: '28px',
-                    }}
-                  >
-                    {user?.fullName?.charAt(0)?.toUpperCase() || 'K'}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '22px', fontWeight: 800 }}>{user?.fullName || 'Khách hàng'}</div>
-                    <div style={{ fontSize: '13px', opacity: 0.85, marginTop: '4px' }}>⭐ Thành viên VIP • Khách hàng thân thiết</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+                    <label
+                      title="Nhấn để tải hoặc đổi ảnh đại diện cá nhân"
+                      style={{
+                        position: 'relative',
+                        width: '78px',
+                        height: '78px',
+                        borderRadius: '50%',
+                        background: 'rgba(255,255,255,0.25)',
+                        border: '3px solid rgba(255,255,255,0.55)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 900,
+                        fontSize: '28px',
+                        cursor: uploadingAvatar ? 'wait' : 'pointer',
+                        overflow: 'visible',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingAvatar}
+                        onChange={e => handleAvatarUpload(e.target.files?.[0])}
+                        style={{ display: 'none' }}
+                      />
+                      {user?.avatar ? (
+                        <img
+                          src={user.avatar.startsWith('data:') ? user.avatar : resolveMediaUrl(user.avatar, PHOTO_IMAGE_FALLBACK)}
+                          alt={user?.fullName || 'Avatar'}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%', display: 'block' }}
+                        />
+                      ) : (
+                        <span>{user?.fullName?.charAt(0)?.toUpperCase() || 'K'}</span>
+                      )}
+                      <span
+                        style={{
+                          position: 'absolute',
+                          right: '-2px',
+                          bottom: '-2px',
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '50%',
+                          background: '#ffffff',
+                          color: '#0f172a',
+                          border: '2px solid #2563eb',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '12px',
+                          boxShadow: '0 2px 6px rgba(0,0,0,0.2)',
+                        }}
+                      >
+                        📷
+                      </span>
+                    </label>
+                    <div>
+                      <div style={{ fontSize: '22px', fontWeight: 800 }}>{user?.fullName || 'Khách hàng'}</div>
+                      <div style={{ fontSize: '13px', opacity: 0.9, marginTop: '4px' }}>⭐ Thành viên VIP • Khách hàng thân thiết · Nhấn vào ảnh đại diện để thay đổi</div>
+                    </div>
                   </div>
                 </div>
 
-                <div style={{ padding: '28px 32px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
-                    {[
-                      { label: 'Họ và tên', value: user?.fullName || '' },
-                      { label: 'Số điện thoại', value: user?.phone || '' },
-                      { label: 'Email', value: user?.email || '' },
-                      { label: 'Số CCCD / Hộ chiếu', value: user?.cccd || '048200001234' },
-                    ].map((field, i) => (
-                      <div key={i}>
-                        <div style={{ fontSize: '12px', fontWeight: 600, color: '#9e9e9e', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{field.label}</div>
-                        <div
-                          style={{
-                            padding: '12px 16px',
-                            borderRadius: '12px',
-                            border: '1px solid #e8e8e8',
-                            background: '#fafafa',
-                            fontSize: '14px',
-                            fontWeight: 600,
-                            color: '#424242',
-                          }}
-                        >
-                          {field.value}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div style={{ marginBottom: '24px' }}>
-                    <div style={{ fontSize: '12px', fontWeight: 600, color: '#9e9e9e', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Địa chỉ</div>
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '12px',
-                        border: '1px solid #e8e8e8',
-                        background: '#fafafa',
-                        fontSize: '14px',
-                        fontWeight: 600,
-                        color: '#424242',
-                      }}
-                    >
-                      {user?.address || 'Quận Hải Châu, TP. Đà Nẵng'}
-                    </div>
-                  </div>
-
-                  <div style={{ marginBottom: '24px', padding: '20px', borderRadius: '16px', border: '1px solid #e0e0e0', background: '#fafafa' }}>
-                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#1a1a1a', marginBottom: '4px' }}>📎 Giấy tờ thuê xe</div>
-                    <div style={{ fontSize: '12px', color: '#777', marginBottom: '14px' }}>Tải ảnh rõ nét CCCD và GPLX để hệ thống xác minh nhanh khi đặt xe.</div>
+                <div
+                  style={{
+                    padding: '26px 30px',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+                    gap: '24px',
+                    alignItems: 'start',
+                  }}
+                >
+                  {/* LEFT COLUMN: ACCOUNT INFO & VERIFICATION STATUS */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>👤 Thông tin tài khoản</div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
-                      {[['cccdFrontImage', 'CCCD mặt trước'], ['cccdBackImage', 'CCCD mặt sau'], ['drivingLicenseFrontImage', 'GPLX mặt trước'], ['drivingLicenseBackImage', 'GPLX mặt sau']].map(([field, label]) => (
-                        <label key={field} style={{ border: '1px dashed #cbd5e1', borderRadius: '12px', padding: '10px', background: '#fff', cursor: 'pointer' }}>
-                          <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '8px' }}>{label}</div>
-                          <input type="file" accept="image/*" onChange={e => handleDocumentFile(field, e.target.files?.[0])} style={{ width: '100%', fontSize: '11px' }} />
-                          {documentImages[field] && <img src={resolveMediaUrl(documentImages[field], PHOTO_IMAGE_FALLBACK)} alt={label} onError={handleImageError(PHOTO_IMAGE_FALLBACK)} style={{ display: 'block', width: '100%', height: '110px', objectFit: 'cover', borderRadius: '8px', marginTop: '8px' }} />}
-                        </label>
+                      {[
+                        { label: 'Họ và tên', value: user?.fullName || 'Chưa cập nhật' },
+                        { label: 'Số điện thoại', value: user?.phone || 'Chưa cập nhật' },
+                        { label: 'Email', value: user?.email || 'Chưa cập nhật' },
+                        {
+                          label: 'Trạng thái hồ sơ định danh',
+                          value: isProfileVerified ? 'Đã xác minh đầy đủ' : 'Chưa hoàn thiện',
+                          highlight: isProfileVerified ? '#059669' : '#d97706',
+                        },
+                      ].map((field, i) => (
+                        <div key={i}>
+                          <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748b', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>{field.label}</div>
+                          <div
+                            style={{
+                              padding: '11px 14px',
+                              borderRadius: '11px',
+                              border: '1px solid #e2e8f0',
+                              background: '#f8fafc',
+                              fontSize: '13.5px',
+                              fontWeight: 700,
+                              color: field.highlight || '#1e293b',
+                              wordBreak: 'break-word',
+                            }}
+                          >
+                            {field.value}
+                          </div>
+                        </div>
                       ))}
                     </div>
-                    <button type="button" onClick={saveDocuments} disabled={savingDocuments} style={{ marginTop: '16px', padding: '10px 18px', border: 'none', borderRadius: '10px', background: TEAL, color: '#fff', fontWeight: 700, cursor: 'pointer' }}>{savingDocuments ? 'Đang lưu...' : 'Lưu giấy tờ'}</button>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#64748b', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                        Địa chỉ liên hệ
+                      </label>
+                      <input
+                        type="text"
+                        value={profileAddress}
+                        onChange={e => setProfileAddress(e.target.value)}
+                        placeholder="Nhập địa chỉ hiện tại của bạn (VD: Quận Hải Châu, TP. Đà Nẵng)"
+                        style={{
+                          width: '100%',
+                          padding: '11px 14px',
+                          borderRadius: '11px',
+                          border: '1px solid #cbd5e1',
+                          background: '#ffffff',
+                          fontSize: '14px',
+                          fontWeight: 500,
+                          color: '#0f172a',
+                          outline: 'none',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                    </div>
+
+                    {isProfileVerified ? (
+                      <div
+                        style={{
+                          background: '#ecfdf5',
+                          padding: '14px 16px',
+                          borderRadius: '14px',
+                          border: '1px solid #6ee7b7',
+                          fontSize: '13px',
+                          color: '#065f46',
+                          fontWeight: 600,
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        ✅ Tài khoản đã được xác minh danh tính đầy đủ — Đủ điều kiện thuê xe nhanh mà không cần nhập lại giấy tờ.
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          background: '#fffbeb',
+                          padding: '14px 16px',
+                          borderRadius: '14px',
+                          border: '1px solid #fcd34d',
+                          fontSize: '13px',
+                          color: '#92400e',
+                          fontWeight: 600,
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        ⚠️ Hồ sơ định danh chưa đầy đủ — Vui lòng nhập số {isProfilePassport ? 'Hộ chiếu & IDP' : 'CCCD & GPLX'} và tải đủ 4 ảnh rõ nét ở khung bên phải rồi nhấn &quot;Cập nhật hồ sơ &amp; Lưu giấy tờ&quot;.
+                      </div>
+                    )}
                   </div>
 
-                  <div
-                    style={{
-                      background: `${TEAL}10`,
-                      padding: '14px 18px',
-                      borderRadius: '14px',
-                      border: `1px solid ${TEAL}25`,
-                      fontSize: '13px',
-                      color: TEAL,
-                      fontWeight: 600,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                    }}
-                  >
-                    ✅ Tài khoản đã được xác minh danh tính - Đủ điều kiện thuê xe không cần giữ CCCD gốc
+                  {/* RIGHT COLUMN: IDENTITY DOCUMENTS & IMAGES */}
+                  <div style={{ padding: '20px', borderRadius: '16px', border: '1px solid #dbe3ef', background: '#f8fafc' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>🪪 Thông tin &amp; Hình ảnh Giấy tờ thuê xe *</div>
+                        <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '2px' }}>
+                          Bắt buộc nhập đúng số CCCD/GPLX (hoặc Hộ chiếu/IDP) và tải đủ 4 ảnh rõ nét để cập nhật hồ sơ.
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileDocType('cccd');
+                            setProfileCccd(prev => sanitizeCccdInput(prev));
+                            setProfileLicense(prev => sanitizeGplxInput(prev));
+                          }}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '8px',
+                            border: !isProfilePassport ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                            background: !isProfilePassport ? '#eff6ff' : '#ffffff',
+                            color: !isProfilePassport ? '#1d4ed8' : '#475569',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          🇻🇳 CCCD &amp; GPLX VN
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileDocType('passport');
+                            setProfileCccd(prev => sanitizePassportInput(prev));
+                            setProfileLicense(prev => sanitizeIdpInput(prev));
+                          }}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '8px',
+                            border: isProfilePassport ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
+                            background: isProfilePassport ? '#f5f3ff' : '#ffffff',
+                            color: isProfilePassport ? '#6d28d9' : '#475569',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          🌍 Hộ chiếu &amp; IDP 1968
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* CCCD/Passport + GPLX/IDP + Class Inputs */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 140px', gap: '12px', marginBottom: '14px' }}>
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                          <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>
+                            {isProfilePassport ? 'Số Hộ chiếu (Passport) *' : 'Số CCCD (12 số) *'}
+                          </label>
+                          <span style={{ fontSize: '11.5px', fontWeight: 700, color: (!isProfilePassport ? profileCccd.length === CCCD_LENGTH : !validatePassport(profileCccd, true)) ? '#059669' : '#d97706' }}>
+                            {isProfilePassport ? `${profileCccd.length}/6-9` : `${profileCccd.length}/${CCCD_LENGTH}`}
+                            {(!isProfilePassport ? profileCccd.length === CCCD_LENGTH : !validatePassport(profileCccd, true)) ? ' ✓' : ''}
+                          </span>
+                        </div>
+                        <input
+                          type={isProfilePassport ? 'text' : 'tel'}
+                          inputMode={isProfilePassport ? 'text' : 'numeric'}
+                          maxLength={isProfilePassport ? 9 : CCCD_LENGTH}
+                          value={profileCccd}
+                          onChange={e => setProfileCccd(isProfilePassport ? sanitizePassportInput(e.target.value) : sanitizeCccdInput(e.target.value))}
+                          placeholder={isProfilePassport ? 'VD: P12345678' : 'VD: 048200001234'}
+                          style={{
+                            width: '100%',
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            fontSize: '13.5px',
+                            fontWeight: 600,
+                            color: '#0f172a',
+                          }}
+                        />
+                      </div>
+
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                          <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>
+                            {isProfilePassport ? 'Số Bằng lái Quốc tế (IDP) *' : 'Số GPLX (12 số) *'}
+                          </label>
+                          <span style={{ fontSize: '11.5px', fontWeight: 700, color: (!isProfilePassport ? profileLicense.length === GPLX_LENGTH : !validateIdp(profileLicense, true)) ? '#059669' : '#d97706' }}>
+                            {isProfilePassport ? `${profileLicense.length}/6-15` : `${profileLicense.length}/${GPLX_LENGTH}`}
+                            {(!isProfilePassport ? profileLicense.length === GPLX_LENGTH : !validateIdp(profileLicense, true)) ? ' ✓' : ''}
+                          </span>
+                        </div>
+                        <input
+                          type={isProfilePassport ? 'text' : 'tel'}
+                          inputMode={isProfilePassport ? 'text' : 'numeric'}
+                          maxLength={isProfilePassport ? 15 : GPLX_LENGTH}
+                          value={profileLicense}
+                          onChange={e => setProfileLicense(isProfilePassport ? sanitizeIdpInput(e.target.value) : sanitizeGplxInput(e.target.value))}
+                          placeholder={isProfilePassport ? 'VD: IDP-480912' : 'VD: 480123456789'}
+                          style={{
+                            width: '100%',
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            fontSize: '13.5px',
+                            fontWeight: 600,
+                            color: '#0f172a',
+                          }}
+                        />
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Hạng bằng *</label>
+                        <select
+                          value={profileLicenseClass}
+                          onChange={e => setProfileLicenseClass(e.target.value)}
+                          style={{
+                            width: '100%',
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            fontSize: '13.5px',
+                            fontWeight: 600,
+                            color: '#0f172a',
+                          }}
+                        >
+                          <option value="A1">Hạng A1</option>
+                          <option value="A2">Hạng A2</option>
+                          <option value="B1">Hạng B1</option>
+                          <option value="B2">Hạng B2</option>
+                          {isProfilePassport && <option value="IDP-A">IDP Hạng A</option>}
+                        </select>
+                      </div>
+                    </div>
+
+                    {isProfilePassport && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr 1fr', gap: '12px', marginBottom: '16px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Quốc tịch</label>
+                          <input
+                            type="text"
+                            value={profileNationality}
+                            onChange={e => setProfileNationality(e.target.value)}
+                            placeholder="VD: Australia, USA..."
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '13.5px' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Khách sạn / Homestay lưu trú *</label>
+                          <input
+                            type="text"
+                            value={profileHotelAddress}
+                            onChange={e => setProfileHotelAddress(e.target.value)}
+                            placeholder="VD: Sala Danang Beach Hotel..."
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '13.5px' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>Liên hệ khẩn cấp (WhatsApp/Email) *</label>
+                          <input
+                            type="text"
+                            value={profileEmergencyContact}
+                            onChange={e => setProfileEmergencyContact(e.target.value)}
+                            placeholder="VD: +61 412 345 678..."
+                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '13.5px' }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 4 Mandatory Image Upload Cards */}
+                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a', marginBottom: '10px' }}>
+                      Hình ảnh giấy tờ bắt buộc (4 ảnh rõ nét) *
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+                      {[
+                        ['cccdFrontImage', isProfilePassport ? 'Trang thông tin Hộ chiếu' : 'CCCD mặt trước'],
+                        ['cccdBackImage', isProfilePassport ? 'Trang Visa / Nhập cảnh VN' : 'CCCD mặt sau'],
+                        ['drivingLicenseFrontImage', isProfilePassport ? 'Mặt trước Bằng lái IDP' : 'GPLX mặt trước'],
+                        ['drivingLicenseBackImage', isProfilePassport ? 'Mặt sau IDP / Bằng gốc' : 'GPLX mặt sau'],
+                      ].map(([field, label]) => {
+                        const rawVal = documentImages[field];
+                        const previewSrc = rawVal
+                          ? (rawVal.startsWith('data:') ? rawVal : resolveMediaUrl(rawVal, PHOTO_IMAGE_FALLBACK))
+                          : '';
+                        return (
+                          <label
+                            key={field}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'center',
+                              alignItems: 'center',
+                              border: previewSrc ? '1.5px solid #10b981' : '1.5px dashed #cbd5e1',
+                              borderRadius: '12px',
+                              padding: previewSrc ? '10px' : '18px 12px',
+                              background: previewSrc ? '#f0fdf4' : '#ffffff',
+                              cursor: 'pointer',
+                              minHeight: '135px',
+                            }}
+                          >
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={e => handleDocumentFile(field, e.target.files?.[0])}
+                              style={{ display: 'none' }}
+                            />
+                            {previewSrc ? (
+                              <div style={{ width: '100%' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#065f46' }}>✓ {label}</span>
+                                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: '6px' }}>Đổi ảnh</span>
+                                </div>
+                                <img
+                                  src={previewSrc}
+                                  alt={label}
+                                  onError={handleImageError(PHOTO_IMAGE_FALLBACK)}
+                                  style={{ display: 'block', width: '100%', height: '105px', objectFit: 'cover', borderRadius: '8px' }}
+                                />
+                              </div>
+                            ) : (
+                              <div style={{ textAlign: 'center' }}>
+                                <div style={{ width: '34px', height: '34px', borderRadius: '50%', background: '#e0e7ff', color: '#2563eb', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', fontWeight: 800, marginBottom: '6px' }}>
+                                  +
+                                </div>
+                                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1e293b' }}>{label} *</div>
+                                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Nhấn để chọn ảnh rõ nét (JPG, PNG)</div>
+                              </div>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '18px' }}>
+                      <button
+                        type="button"
+                        onClick={saveDocuments}
+                        disabled={savingDocuments}
+                        style={{ padding: '11px 22px', border: 'none', borderRadius: '10px', background: TEAL, color: '#fff', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        {savingDocuments ? 'Đang cập nhật hồ sơ...' : 'Cập nhật hồ sơ & Lưu giấy tờ'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1935,57 +2398,132 @@ export default function CustomerPortalPage() {
 
           {/* ========== PROMOTIONS ========== */}
           {activeMenu === 'promotions' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '20px' }}>
-              {[
-                { title: 'Giảm 20% cho khách mới', desc: 'Áp dụng cho lần thuê xe đầu tiên tại XTBike', code: 'NEWBIKE20', bg: 'linear-gradient(135deg, #667eea, #764ba2)' },
-                { title: 'Giảm 15% cuối tuần', desc: 'Thuê xe T6-CN nhận ngay ưu đãi đặc biệt', code: 'WEEKEND15', bg: `linear-gradient(135deg, ${TEAL}, ${TEAL_DARK})` },
-                { title: 'Thuê 3 ngày giá 2', desc: 'Khuyến mãi đặc biệt tháng 10 cho xe tay ga', code: 'BUY2GET3', bg: 'linear-gradient(135deg, #f093fb, #f5576c)' },
-              ].map((promo, i) => (
-                <div
-                  key={i}
-                  style={{
-                    borderRadius: '20px',
-                    overflow: 'hidden',
-                    boxShadow: '0 8px 32px rgba(0,0,0,0.1)',
-                  }}
-                >
-                  <div style={{ padding: '28px', background: promo.bg, color: '#fff' }}>
-                    <div style={{ fontSize: '18px', fontWeight: 800, marginBottom: '8px' }}>{promo.title}</div>
-                    <div style={{ fontSize: '13px', opacity: 0.9, marginBottom: '16px' }}>{promo.desc}</div>
-                    <div
-                      style={{
-                        display: 'inline-block',
-                        padding: '6px 16px',
-                        borderRadius: '10px',
-                        background: 'rgba(255,255,255,0.2)',
-                        fontFamily: 'monospace',
-                        fontWeight: 800,
-                        fontSize: '14px',
-                        letterSpacing: '1px',
-                      }}
-                    >
-                      {promo.code}
-                    </div>
-                  </div>
-                  <div style={{ padding: '16px 28px', background: '#fff' }}>
-                    <button
-                      style={{
-                        width: '100%',
-                        padding: '10px',
-                        borderRadius: '10px',
-                        border: `1px solid ${TEAL}`,
-                        background: 'transparent',
-                        color: TEAL,
-                        fontWeight: 700,
-                        fontSize: '13px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Áp dụng ngay
-                    </button>
-                  </div>
+            <div>
+              {loadingPromos ? (
+                <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>Đang tải danh sách mã khuyến mãi...</div>
+              ) : publicPromotions.length === 0 ? (
+                <div style={{ padding: '48px 24px', textAlign: 'center', background: '#ffffff', borderRadius: '18px', border: '1px solid #e2e8f0', color: '#64748b' }}>
+                  Hiện chưa có chương trình khuyến mãi nào đang mở.
                 </div>
-              ))}
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
+                  {publicPromotions.map((promo: any, i: number) => {
+                    const gradients = [
+                      'linear-gradient(135deg, #2563eb, #4f46e5)',
+                      `linear-gradient(135deg, ${TEAL}, ${TEAL_DARK})`,
+                      'linear-gradient(135deg, #ea580c, #dc2626)',
+                      'linear-gradient(135deg, #0f766e, #0369a1)',
+                    ];
+                    const bg = gradients[i % gradients.length];
+                    const discountText = promo.discountType === 'fixed'
+                      ? `Giảm ${Number(promo.discountValue || 0).toLocaleString('vi-VN')} đ`
+                      : `Giảm ${promo.discountValue}%${promo.maxDiscount > 0 ? ` (tối đa ${Number(promo.maxDiscount).toLocaleString('vi-VN')} đ)` : ''}`;
+                    const used = Number(promo.usedCount || 0);
+                    const limit = Number(promo.usageLimit || 0);
+                    const isExhausted = Boolean(promo.isExhausted || (limit > 0 && used >= limit));
+                    const condText = [
+                      promo.rentalType === 'monthly' ? 'Áp dụng gói tháng' : promo.rentalType === 'daily' ? 'Áp dụng gói ngày' : 'Mọi gói thuê',
+                      promo.minOrderAmount > 0 ? `Đơn từ ${Number(promo.minOrderAmount).toLocaleString('vi-VN')} đ` : null,
+                      limit > 0 ? (isExhausted ? `Đã hết lượt (${used}/${limit} vé)` : `Đã dùng ${used}/${limit} vé`) : null,
+                      promo.endDate ? `HSD: ${new Date(promo.endDate).toLocaleDateString('vi-VN')}` : null,
+                    ].filter(Boolean).join(' • ');
+                    return (
+                      <div
+                        key={promo._id || i}
+                        style={{
+                          borderRadius: '20px',
+                          overflow: 'hidden',
+                          boxShadow: '0 8px 28px rgba(15,23,42,0.08)',
+                          border: isExhausted ? '1px solid #fecaca' : '1px solid #e2e8f0',
+                          background: '#ffffff',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          opacity: isExhausted ? 0.72 : 1,
+                        }}
+                      >
+                        <div style={{ padding: '24px 24px 20px', background: isExhausted ? 'linear-gradient(135deg, #64748b, #475569)' : bg, color: '#fff', flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
+                            <div style={{ display: 'inline-block', padding: '4px 10px', borderRadius: '999px', background: 'rgba(255,255,255,0.22)', fontSize: '11.5px', fontWeight: 700 }}>
+                              {discountText}
+                            </div>
+                            {limit > 0 && (
+                              <span style={{ padding: '4px 10px', borderRadius: '999px', background: isExhausted ? '#dc2626' : 'rgba(15,23,42,0.25)', fontSize: '11px', fontWeight: 800 }}>
+                                {isExhausted ? `Hết lượt (${used}/${limit})` : `Đã dùng ${used}/${limit} vé`}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '18px', fontWeight: 800, marginBottom: '6px' }}>{promo.title}</div>
+                          <div style={{ fontSize: '13px', opacity: 0.92, marginBottom: '14px', lineHeight: 1.45 }}>
+                            {promo.description || 'Ưu đãi đặc biệt từ hệ thống cho thuê xe máy XTBike.'}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                            <div
+                              style={{
+                                display: 'inline-block',
+                                padding: '6px 14px',
+                                borderRadius: '10px',
+                                background: 'rgba(255,255,255,0.22)',
+                                fontFamily: 'monospace',
+                                fontWeight: 800,
+                                fontSize: '14px',
+                                letterSpacing: '1px',
+                              }}
+                            >
+                              {promo.code}
+                            </div>
+                            <span style={{ fontSize: '11.5px', opacity: 0.9 }}>{condText}</span>
+                          </div>
+                        </div>
+                        <div style={{ padding: '14px 20px', background: '#fff', display: 'flex', gap: '10px' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(promo.code);
+                              toast.success(`Đã sao chép mã ${promo.code}!`);
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '10px',
+                              borderRadius: '10px',
+                              border: '1px solid #cbd5e1',
+                              background: '#f8fafc',
+                              color: '#334155',
+                              fontWeight: 700,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Sao chép mã
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isExhausted}
+                            onClick={() => {
+                              if (isExhausted) return;
+                              try { localStorage.setItem('xtbike_selected_coupon', promo.code); } catch {}
+                              toast.success(`Đã chọn mã ${promo.code}. Hãy chọn xe để áp dụng!`);
+                              router.push('/');
+                            }}
+                            style={{
+                              flex: 1.3,
+                              padding: '10px',
+                              borderRadius: '10px',
+                              border: 'none',
+                              background: isExhausted ? '#cbd5e1' : TEAL,
+                              color: '#ffffff',
+                              fontWeight: 700,
+                              fontSize: '13px',
+                              cursor: isExhausted ? 'not-allowed' : 'pointer',
+                            }}
+                          >
+                            {isExhausted ? 'Đã hết lượt sử dụng' : 'Áp dụng đặt xe →'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

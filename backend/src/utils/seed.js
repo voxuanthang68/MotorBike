@@ -22,7 +22,7 @@ const users = [
     fullName: 'Nguyễn Văn An',
     customerCode: 'KH0001',
     email: 'customer@gmail.com',
-    phone: '901234567',
+    phone: '0901234567',
     password: 'Customer@123',
     role: 'customer',
     customerType: 'standard',

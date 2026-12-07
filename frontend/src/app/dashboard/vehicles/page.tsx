@@ -5,25 +5,30 @@ import api from '@/lib/api';
 import toast from 'react-hot-toast';
 import Link from 'next/link';
 import { handleImageError, resolveVehicleImage } from '@/lib/media';
+import { sanitizeLicensePlateInput, validateLicensePlate } from '@/lib/phone';
 
 const STATUS_LABELS: Record<string, { label: string; color: string; bg: string }> = {
-  available: { label: 'Hoạt Động', color: '#059669', bg: '#ecfdf5' },
-  rented:    { label: 'Đang Thuê',  color: '#2563eb', bg: '#eff6ff' },
-  maintenance:{ label: 'Bảo Trì',  color: '#d97706', bg: '#fffbeb' },
-  broken:    { label: 'Hỏng',       color: '#dc2626', bg: '#fef2f2' },
-  retired:   { label: 'Nghỉ Hưu',  color: '#6b7280', bg: '#f3f4f6' },
+  available:   { label: 'Sẵn sàng',   color: '#059669', bg: '#ecfdf5' },
+  reserved:    { label: 'Đã giữ chỗ', color: '#7c3aed', bg: '#f5f3ff' },
+  rented:      { label: 'Đang thuê',  color: '#2563eb', bg: '#eff6ff' },
+  maintenance: { label: 'Bảo trì',    color: '#d97706', bg: '#fffbeb' },
+  broken:      { label: 'Hỏng',       color: '#dc2626', bg: '#fef2f2' },
+  retired:     { label: 'Ngưng hoạt động', color: '#6b7280', bg: '#f3f4f6' },
 };
+
+const BRAND_OPTIONS = ['Honda', 'Yamaha', 'Suzuki', 'Piaggio', 'Vespa', 'SYM', 'VinFast', 'Kawasaki', 'Ducati', 'BMW', 'KTM'];
 
 const TYPE_LABELS: Record<string, string> = {
   scooter: 'Xe tay ga',
   'semi-automatic': 'Xe số TĐ',
   manual: 'Xe số',
+  clutch: 'Xe côn tay',
   sport: 'Xe thể thao',
   electric: 'Xe điện',
 };
 
 const STATUS_ICON: Record<string, string> = {
-  available: '🟢', rented: '🔵', maintenance: '🟡', broken: '🔴', retired: '⚫',
+  available: '🟢', reserved: '🟣', rented: '🔵', maintenance: '🟡', broken: '🔴', retired: '⚫',
 };
 
 const AVAILABILITY_LABELS: Record<string, { label: string; color: string; bg: string }> = {
@@ -48,7 +53,7 @@ export default function VehiclesPage() {
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [formData, setFormData] = useState({
-    name: '', brand: '', model: '', year: new Date().getFullYear(),
+    name: '', brand: 'Honda', model: '', year: new Date().getFullYear(),
     licensePlate: '', color: '', type: 'scooter', engineCC: '',
     pricePerDay: '', pricePerHour: '', deposit: '',
     description: '', location: 'Kho chính', status: 'available',
@@ -141,7 +146,7 @@ export default function VehiclesPage() {
 
   /* ── Helpers ── */
   const resetForm = () => {
-    setFormData({ name:'', brand:'', model:'', year: new Date().getFullYear(), licensePlate:'', color:'', type:'scooter', engineCC:'', pricePerDay:'', pricePerHour:'', deposit:'', description:'', location:'Kho chính', status:'available' });
+    setFormData({ name:'', brand:'Honda', model:'', year: new Date().getFullYear(), licensePlate:'', color:'', type:'scooter', engineCC:'', pricePerDay:'', pricePerHour:'', deposit:'', description:'', location:'Kho chính', status:'available' });
     setImageFiles([]);
     setEditVehicle(null);
   };
@@ -292,7 +297,12 @@ export default function VehiclesPage() {
               </thead>
               <tbody>
                 {displayedVehicles.map((v: any, idx: number) => {
-                  const sl = STATUS_LABELS[v.status] || STATUS_LABELS.broken;
+                  const sl = STATUS_LABELS[v.status] || { label: v.status || 'Không rõ', color: '#475569', bg: '#f1f5f9' };
+                  const showSubAvailability =
+                    v.status === 'available' &&
+                    v.availability &&
+                    v.availability !== 'available' &&
+                    AVAILABILITY_LABELS[v.availability];
                   return (
                     <tr
                       key={v._id}
@@ -319,10 +329,16 @@ export default function VehiclesPage() {
                         <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.location || '—'}</div>
                       </td>
                       <td style={{ padding: '13px 16px' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 10px', borderRadius: '20px', fontSize: '11px', fontWeight: 700, background: sl.bg, color: sl.color }}>
-                          {STATUS_ICON[v.status]} {sl.label}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 10px', borderRadius: '20px', fontSize: '11.5px', fontWeight: 700, background: sl.bg, color: sl.color, whiteSpace: 'nowrap' }}>
+                          {STATUS_ICON[v.status] || '⚪'} {sl.label}
                         </span>
-                        <div><span style={{ display: 'inline-flex', marginTop: 5, padding: '3px 9px', borderRadius: 20, fontSize: 10, fontWeight: 700, background: (AVAILABILITY_LABELS[v.availability] || AVAILABILITY_LABELS.available).bg, color: (AVAILABILITY_LABELS[v.availability] || AVAILABILITY_LABELS.available).color }}>{(AVAILABILITY_LABELS[v.availability] || AVAILABILITY_LABELS.available).label}</span></div>
+                        {showSubAvailability && (
+                          <div>
+                            <span style={{ display: 'inline-flex', marginTop: 5, padding: '3px 9px', borderRadius: 20, fontSize: 10, fontWeight: 700, background: AVAILABILITY_LABELS[v.availability].bg, color: AVAILABILITY_LABELS[v.availability].color, whiteSpace: 'nowrap' }}>
+                              {AVAILABILITY_LABELS[v.availability].label}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '13px 16px' }}>
                         <div style={{ display: 'flex', gap: '5px' }}>
@@ -501,10 +517,34 @@ export default function VehiclesPage() {
             <form onSubmit={e => { e.preventDefault(); submitForm(e.currentTarget); }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                 <FormGroup label="Tên xe *"><input className="form-input" value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })} placeholder="Honda Air Blade 125cc" required /></FormGroup>
-                <FormGroup label="Hãng xe *"><input className="form-input" value={formData.brand} onChange={e => setFormData({ ...formData, brand: e.target.value })} placeholder="Honda" required /></FormGroup>
+                <FormGroup label="Hãng xe *">
+                  <select
+                    className="form-input"
+                    value={formData.brand || 'Honda'}
+                    onChange={e => setFormData({ ...formData, brand: e.target.value })}
+                    required
+                  >
+                    <option value="">-- Chọn hãng xe --</option>
+                    {BRAND_OPTIONS.map(b => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                    {formData.brand && !BRAND_OPTIONS.includes(formData.brand) && (
+                      <option value={formData.brand}>{formData.brand}</option>
+                    )}
+                  </select>
+                </FormGroup>
                 <FormGroup label="Model *"><input className="form-input" value={formData.model} onChange={e => setFormData({ ...formData, model: e.target.value })} placeholder="Air Blade" required /></FormGroup>
                 <FormGroup label="Năm sản xuất *"><input className="form-input" type="number" value={formData.year} onChange={e => setFormData({ ...formData, year: Number(e.target.value) })} required /></FormGroup>
-                <FormGroup label="Biển số xe *"><input className="form-input" value={formData.licensePlate} onChange={e => setFormData({ ...formData, licensePlate: e.target.value.toUpperCase() })} placeholder="43B1-12345" required /></FormGroup>
+                <FormGroup label="Biển số xe * (VD: 43E1-12345)">
+                  <input
+                    className="form-input"
+                    value={formData.licensePlate}
+                    maxLength={11}
+                    onChange={e => setFormData({ ...formData, licensePlate: sanitizeLicensePlateInput(e.target.value) })}
+                    placeholder="43E1-12345"
+                    required
+                  />
+                </FormGroup>
                 <FormGroup label="Màu sắc *"><input className="form-input" value={formData.color} onChange={e => setFormData({ ...formData, color: e.target.value })} placeholder="Đen Bạc" required /></FormGroup>
                 <FormGroup label="Loại xe">
                   <select className="form-input" value={formData.type} onChange={e => setFormData({ ...formData, type: e.target.value })}>

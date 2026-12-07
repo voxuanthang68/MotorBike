@@ -33,6 +33,8 @@ app.use('/api/technician', require('./routes/technician.routes'));
 app.use('/api/tickets', require('./routes/ticket.routes'));
 app.use('/api/dashboard', require('./routes/dashboard.routes'));
 app.use('/api/notifications', require('./routes/notification.routes'));
+app.use('/api/promotions', require('./routes/promotion.routes'));
+app.use('/api/reviews', require('./routes/review.routes'));
 
 // Health check
 app.get('/api/health', (req, res) => {

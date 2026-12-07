@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
+const { validatePhone } = require('../utils/phoneValidator');
 
 const generateTokens = (userId) => {
   const accessToken = jwt.sign({ id: userId }, process.env.JWT_SECRET, {
@@ -16,12 +17,16 @@ const generateTokens = (userId) => {
 exports.register = async (req, res) => {
   try {
     const { fullName, email, phone, password, cccd, address } = req.body;
+    const phoneCheck = validatePhone(phone, { required: true });
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ success: false, message: phoneCheck.message });
+    }
     const existing = await User.findOne({ email });
     if (existing) return res.status(400).json({ success: false, message: 'Email đã được sử dụng.' });
 
     const emailVerificationToken = crypto.randomBytes(32).toString('hex');
     const user = await User.create({
-      fullName, email, phone, password,
+      fullName, email, phone: phoneCheck.value, password,
       cccd, address,
       role: 'customer',
       emailVerificationToken

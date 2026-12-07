@@ -1,11 +1,12 @@
 'use client';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, sanitizePhoneInput, validatePhone } from '@/lib/phone';
 
 export default function SettingsPage() {
   const [storeName, setStoreName] = useState('Hệ Thống Cho Thuê Xe Máy XTBike');
   const [address, setAddress] = useState('128 Bạch Đằng, Phường Hải Châu 1, Quận Hải Châu, TP. Đà Nẵng');
-  const [phone, setPhone] = useState('0905.888.999');
+  const [phone, setPhone] = useState('0905888999');
   const [email, setEmail] = useState('contact@motobikehaichau.vn');
   const [bankName, setBankName] = useState('Ngân hàng Quân Đội (MBBank)');
   const [bankAccount, setBankAccount] = useState('0905888999');
@@ -20,6 +21,11 @@ export default function SettingsPage() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneErr = validatePhone(phone, true);
+    if (phoneErr) {
+      toast.error(phoneErr);
+      return;
+    }
     toast.success('Lưu cấu hình hệ thống & chính sách thuê xe thành công!');
   };
 
@@ -64,10 +70,13 @@ export default function SettingsPage() {
               <div className="form-group">
                 <label className="form-label">Hotline / Zalo liên hệ</label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={PHONE_MAX_LENGTH}
+                  pattern="0[0-9]{9}"
                   className="form-input"
                   value={phone}
-                  onChange={e => setPhone(e.target.value)}
+                  onChange={e => setPhone(sanitizePhoneInput(e.target.value))}
                 />
               </div>
               <div className="form-group">

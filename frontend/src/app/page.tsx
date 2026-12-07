@@ -9,6 +9,7 @@ import api from '@/lib/api';
 import { handleImageError, resolveMediaUrl, resolveVehicleImage } from '@/lib/media';
 import RentalWizard from '@/components/booking/RentalWizard';
 import ContractPreviewModal from '@/components/ContractPreviewModal';
+import VehicleReviewsSection from '@/components/reviews/VehicleReviewsSection';
 import {
   Bike,
   ShieldCheck,
@@ -65,6 +66,7 @@ interface Motorbike {
   image: string;
   gallery: string[];
   popular?: boolean;
+  bookingCount?: number;
   rating?: number;
   reviewCount?: number;
   features: string[];
@@ -360,6 +362,9 @@ function toCatalogBike(vehicle: any): Motorbike {
     image,
     gallery: rawGallery.length > 0 ? rawGallery : [image],
     engine: vehicle.engineCC ? `${vehicle.engineCC}cc` : 'Động cơ xe máy',
+    bookingCount: Number(vehicle.bookingCount || 0),
+    rating: Number(vehicle.rating || 0),
+    reviewCount: Number(vehicle.reviewCount || 0),
     conditionTag: vehicle.condition === 'excellent' ? 'Xe mới' : 'Xe bảo dưỡng định kỳ',
     description: vehicle.description || fallback.description,
     features: vehicle.features?.length ? vehicle.features : fallback.features,
@@ -376,6 +381,8 @@ export default function HomePage() {
   const [homeNotifs, setHomeNotifs] = useState<any[]>([]);
   const [homeUnreadCount, setHomeUnreadCount] = useState(0);
   const notifRef = useRef<HTMLDivElement | null>(null);
+  const vehicleDropdownRef = useRef<HTMLDivElement | null>(null);
+  const contactDropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -407,19 +414,53 @@ export default function HomePage() {
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (notifRef.current && !notifRef.current.contains(target)) {
         setShowNotifDropdown(false);
+      }
+      if (vehicleDropdownRef.current && !vehicleDropdownRef.current.contains(target)) {
+        setShowVehicleDropdown(false);
+      }
+      if (contactDropdownRef.current && !contactDropdownRef.current.contains(target)) {
+        setShowContactDropdown(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNotifDropdown(false);
+        setShowVehicleDropdown(false);
+        setShowContactDropdown(false);
       }
     };
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   const [selectedType, setSelectedType] = useState<string>('all');
+  const [catalogPage, setCatalogPage] = useState<number>(1);
+  const BIKES_PER_PAGE = 8;
   const [showVehicleDropdown, setShowVehicleDropdown] = useState(false);
   const [showContactDropdown, setShowContactDropdown] = useState(false);
+  const formatLocalYmd = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const [todayDateStr, setTodayDateStr] = useState<string>('');
   const [pickupDate, setPickupDate] = useState<string>('');
   const [returnDate, setReturnDate] = useState<string>('');
+
+  useEffect(() => {
+    const today = new Date();
+    const tomorrow = new Date(today);
+    tomorrow.setDate(today.getDate() + 1);
+    const tStr = formatLocalYmd(today);
+    const nStr = formatLocalYmd(tomorrow);
+    setTodayDateStr(tStr);
+    setPickupDate(prev => prev || tStr);
+    setReturnDate(prev => prev || nStr);
+  }, []);
   const [pickupLocation, setPickupLocation] = useState<string>('Sân bay Đà Nẵng');
   const [bookingBike, setBookingBike] = useState<any>(null);
   const [selectedBikeDetail, setSelectedBikeDetail] = useState<Motorbike | null>(null);
@@ -506,7 +547,7 @@ export default function HomePage() {
       const availability = availabilityById[b.id] || availabilityByName[catalogName] || availabilityByName[catalogName.replace(/\s*-\s*\d{4}$/, '')] || availabilityByName[catalogName.replace(/\b\d{4}\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim()];
       if (availabilityLoaded && availability && availability !== 'available') return false;
       if (selectedType === 'favorites' && !favoriteIds.includes(b.id)) return false;
-      if (selectedType !== 'all' && selectedType !== 'favorites' && b.type !== selectedType) return false;
+      if (!['all', 'favorites', 'hot', 'mostBooked'].includes(selectedType) && b.type !== selectedType) return false;
       if (searchBrand !== 'all' && b.brand !== searchBrand) return false;
       if (normalizedQuery && !`${b.name} ${b.brand} ${b.engine} ${b.typeName}`.toLowerCase().includes(normalizedQuery)) return false;
       if (searchPrice === 'under100' && b.pricePerDay >= 100000) return false;
@@ -514,8 +555,29 @@ export default function HomePage() {
       if (searchPrice === 'over150' && b.pricePerDay <= 150000) return false;
       return true;
     });
+    if (selectedType === 'mostBooked') {
+      return [...result].sort((a, b) => (b.bookingCount || 0) - (a.bookingCount || 0) || b.pricePerDay - a.pricePerDay);
+    }
+    if (selectedType === 'hot') {
+      return [...result].sort((a, b) => {
+        const scoreA = (a.bookingCount || 0) * 10 + Number(a.year || 2024) + (a.popular ? 5 : 0);
+        const scoreB = (b.bookingCount || 0) * 10 + Number(b.year || 2024) + (b.popular ? 5 : 0);
+        return scoreB - scoreA;
+      });
+    }
     return [...result].sort((a, b) => sortOption === 'priceAsc' ? a.pricePerDay - b.pricePerDay : sortOption === 'priceDesc' ? b.pricePerDay - a.pricePerDay : a.name.localeCompare(b.name));
   }, [catalogBikes, selectedType, favoriteIds, searchQuery, searchBrand, searchPrice, sortOption, availabilityById, availabilityByName, availabilityLoaded]);
+
+  const totalCatalogPages = Math.max(1, Math.ceil(filteredBikes.length / BIKES_PER_PAGE));
+  const safeCatalogPage = Math.min(catalogPage, totalCatalogPages);
+  const paginatedBikes = useMemo(() => {
+    const start = (safeCatalogPage - 1) * BIKES_PER_PAGE;
+    return filteredBikes.slice(start, start + BIKES_PER_PAGE);
+  }, [filteredBikes, safeCatalogPage]);
+
+  useEffect(() => {
+    setCatalogPage(1);
+  }, [selectedType, searchQuery, searchBrand, searchPrice, sortOption]);
 
   const resetFilters = () => {
     setSearchQuery('');
@@ -639,7 +701,7 @@ export default function HomePage() {
             </a>
 
             {/* Vehicle Type Dropdown Button */}
-            <div style={{ position: 'relative' }}>
+            <div ref={vehicleDropdownRef} style={{ position: 'relative' }}>
               <button
                 type="button"
                 onClick={() => setShowVehicleDropdown(!showVehicleDropdown)}
@@ -725,8 +787,8 @@ export default function HomePage() {
               )}
             </div>
 
-            <a
-              href="#danh-sach-xe"
+            <Link
+              href="/pricing"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -741,7 +803,7 @@ export default function HomePage() {
             >
               <Tag size={15} style={{ color: '#475569' }} />
               <span>Bảng giá</span>
-            </a>
+            </Link>
 
             <a
               href="#quy-trinh"
@@ -762,7 +824,7 @@ export default function HomePage() {
             </a>
 
             {/* Contact Popover Dropdown */}
-            <div style={{ position: 'relative' }}>
+            <div ref={contactDropdownRef} style={{ position: 'relative' }}>
               <button
                 type="button"
                 onClick={() => setShowContactDropdown(!showContactDropdown)}
@@ -1037,16 +1099,25 @@ export default function HomePage() {
                     gap: '6px',
                     background: '#2563eb',
                     color: '#ffffff',
-                    padding: '8px 18px',
+                    padding: '8px 16px',
                     borderRadius: '8px',
                     textDecoration: 'none',
                     fontSize: '13.5px',
                     fontWeight: 700,
+                    whiteSpace: 'nowrap',
                     boxShadow: '0 2px 8px rgba(37, 99, 235, 0.25)',
                   }}
                 >
-                  <User size={15} />
-                  <span>{user.fullName?.split(' ').slice(-1)[0] || 'Tài khoản'}</span>
+                  {user.avatar ? (
+                    <img
+                      src={user.avatar.startsWith('data:') ? user.avatar : resolveMediaUrl(user.avatar)}
+                      alt={user.fullName || 'Avatar'}
+                      style={{ width: '22px', height: '22px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid rgba(255,255,255,0.7)' }}
+                    />
+                  ) : (
+                    <User size={15} />
+                  )}
+                  <span>{user.fullName || 'Tài khoản'}</span>
                 </Link>
                 <button
                   onClick={logout}
@@ -1054,11 +1125,12 @@ export default function HomePage() {
                     background: '#ffffff',
                     border: '1px solid #e2e8f0',
                     color: '#64748b',
-                    padding: '7px 12px',
+                    padding: '8px 12px',
                     borderRadius: '8px',
                     cursor: 'pointer',
                     fontSize: '12.5px',
                     fontWeight: 600,
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   Thoát
@@ -1279,8 +1351,17 @@ export default function HomePage() {
               <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Ngày nhận xe</div>
               <input
                 type="date"
-                value={pickupDate || '2025-04-24'}
-                onChange={e => setPickupDate(e.target.value)}
+                min={todayDateStr || undefined}
+                value={pickupDate || todayDateStr}
+                onChange={e => {
+                  const next = e.target.value;
+                  setPickupDate(next);
+                  if (next && returnDate && next > returnDate) {
+                    const d = new Date(`${next}T00:00:00`);
+                    d.setDate(d.getDate() + 1);
+                    setReturnDate(formatLocalYmd(d));
+                  }
+                }}
                 style={{ border: 'none', background: 'transparent', fontWeight: 700, fontSize: '13.5px', color: '#0f172a', outline: 'none', cursor: 'pointer', width: '100%', padding: 0 }}
               />
             </div>
@@ -1295,7 +1376,8 @@ export default function HomePage() {
               <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>Ngày trả xe</div>
               <input
                 type="date"
-                value={returnDate || '2025-04-25'}
+                min={pickupDate || todayDateStr || undefined}
+                value={returnDate || todayDateStr}
                 onChange={e => setReturnDate(e.target.value)}
                 style={{ border: 'none', background: 'transparent', fontWeight: 700, fontSize: '13.5px', color: '#0f172a', outline: 'none', cursor: 'pointer', width: '100%', padding: 0 }}
               />
@@ -1458,18 +1540,20 @@ export default function HomePage() {
           {/* Category Tabs */}
           <div style={{ display: 'flex', gap: '8px', marginBottom: '28px', flexWrap: 'wrap' }}>
             {[
-              { id: 'all', label: 'Tất cả các dòng xe' },
+              { id: 'all', label: 'Tất cả xe' },
+              { id: 'hot', label: '🔥 Xe Hot' },
+              { id: 'mostBooked', label: '🏆 Đặt nhiều nhất' },
               { id: 'scooter', label: 'Xe tay ga' },
               { id: 'manual', label: 'Xe số' },
               { id: 'clutch', label: 'Xe côn tay' },
-              ...(favoriteIds.length > 0 ? [{ id: 'favorites', label: `Xe yêu thích (${favoriteIds.length})` }] : [])
+              ...(favoriteIds.length > 0 ? [{ id: 'favorites', label: `❤️ Yêu thích (${favoriteIds.length})` }] : [])
             ].map(tab => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setSelectedType(tab.id)}
                 style={{
-                  padding: '8px 18px',
+                  padding: '8px 16px',
                   borderRadius: '8px',
                   border: selectedType === tab.id ? 'none' : '1px solid #e2e8f0',
                   fontSize: '13.5px',
@@ -1486,9 +1570,9 @@ export default function HomePage() {
             ))}
           </div>
 
-          {/* Vehicle Specimen Tiles Grid matching exactly the screenshot cards */}
+          {/* Vehicle Specimen Tiles Grid (8 xe / trang) */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '22px' }}>
-            {filteredBikes.map(bike => (
+            {paginatedBikes.map((bike, cardIdx) => (
               <div
                 key={bike.id}
                 style={{
@@ -1575,6 +1659,27 @@ export default function HomePage() {
                         ✓ {bike.badge}
                       </span>
                     )}
+
+                    {(selectedType === 'hot' || (selectedType === 'mostBooked' && (bike.bookingCount || 0) > 0) || (bike.bookingCount || 0) >= 2) && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          bottom: '8px',
+                          left: '8px',
+                          background: selectedType === 'hot' || (cardIdx < 3 && selectedType === 'all') ? '#fff7ed' : '#fefce8',
+                          color: selectedType === 'hot' ? '#ea580c' : '#b45309',
+                          fontSize: '10.5px',
+                          fontWeight: 800,
+                          padding: '2px 8px',
+                          borderRadius: '6px',
+                          border: selectedType === 'hot' ? '1px solid #fed7aa' : '1px solid #fde68a',
+                        }}
+                      >
+                        {selectedType === 'hot'
+                          ? `🔥 Xe Hot${(bike.bookingCount || 0) > 0 ? ` • ${bike.bookingCount} lượt` : ''}`
+                          : `🏆 ${bike.bookingCount} lượt đặt`}
+                      </span>
+                    )}
                   </div>
 
                   {/* Vehicle Name */}
@@ -1598,8 +1703,14 @@ export default function HomePage() {
                   {/* Star Rating & Reviews */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '16px', fontSize: '12.5px', color: '#64748b' }}>
                     <Star size={14} style={{ fill: '#eab308', color: '#eab308' }} />
-                    <strong style={{ color: '#0f172a' }}>{bike.rating || 4.8}</strong>
-                    <span>({bike.reviewCount || 95} đánh giá)</span>
+                    {(bike.reviewCount || 0) > 0 ? (
+                      <>
+                        <strong style={{ color: '#0f172a' }}>{Number(bike.rating || 0).toFixed(1)}</strong>
+                        <span>({bike.reviewCount} đánh giá)</span>
+                      </>
+                    ) : (
+                      <span style={{ color: '#94a3b8' }}>Chưa có đánh giá</span>
+                    )}
                   </div>
                 </div>
 
@@ -1634,6 +1745,82 @@ export default function HomePage() {
               </div>
             ))}
           </div>
+
+          {/* Pagination (8 xe / trang — xe thứ 9 tự động sang trang 2) */}
+          {totalCatalogPages > 1 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginTop: '28px', paddingTop: '18px', borderTop: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '13px', color: '#64748b', fontWeight: 600 }}>
+                Hiển thị {(safeCatalogPage - 1) * BIKES_PER_PAGE + 1}–{Math.min(safeCatalogPage * BIKES_PER_PAGE, filteredBikes.length)} trong tổng số <strong>{filteredBikes.length}</strong> xe (Trang {safeCatalogPage}/{totalCatalogPages})
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  disabled={safeCatalogPage <= 1}
+                  onClick={() => {
+                    setCatalogPage(p => Math.max(1, p - 1));
+                    document.getElementById('danh-sach-xe')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: safeCatalogPage <= 1 ? '#cbd5e1' : '#334155',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: safeCatalogPage <= 1 ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  ← Trang trước
+                </button>
+
+                {Array.from({ length: totalCatalogPages }, (_, i) => i + 1).map(pageNum => (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    onClick={() => {
+                      setCatalogPage(pageNum);
+                      document.getElementById('danh-sach-xe')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    style={{
+                      minWidth: '36px',
+                      height: '36px',
+                      borderRadius: '8px',
+                      border: safeCatalogPage === pageNum ? 'none' : '1px solid #cbd5e1',
+                      background: safeCatalogPage === pageNum ? '#2563eb' : '#ffffff',
+                      color: safeCatalogPage === pageNum ? '#ffffff' : '#334155',
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {pageNum}
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  disabled={safeCatalogPage >= totalCatalogPages}
+                  onClick={() => {
+                    setCatalogPage(p => Math.min(totalCatalogPages, p + 1));
+                    document.getElementById('danh-sach-xe')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: safeCatalogPage >= totalCatalogPages ? '#cbd5e1' : '#334155',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: safeCatalogPage >= totalCatalogPages ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  Trang sau →
+                </button>
+              </div>
+            </div>
+          )}
 
           {filteredBikes.length === 0 && (
             <div style={{ textAlign: 'center', padding: '60px 24px', background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', marginTop: '20px' }}>
@@ -2102,8 +2289,14 @@ export default function HomePage() {
                 </h2>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13.5px', color: '#64748b', fontWeight: 600 }}>
                   <span style={{ color: '#eab308' }}>★</span>
-                  <span style={{ color: '#0f172a', fontWeight: 700 }}>4.9</span>
-                  <span>(120 đánh giá)</span>
+                  {(selectedBikeDetail.reviewCount || 0) > 0 ? (
+                    <>
+                      <span style={{ color: '#0f172a', fontWeight: 700 }}>{Number(selectedBikeDetail.rating || 0).toFixed(1)}</span>
+                      <span>({selectedBikeDetail.reviewCount} đánh giá)</span>
+                    </>
+                  ) : (
+                    <span style={{ color: '#94a3b8' }}>Chưa có đánh giá</span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: '#64748b' }}>
                   <span>|</span>
@@ -2461,120 +2654,17 @@ export default function HomePage() {
             </div>
 
             {/* Bottom Section: Customer Reviews & Promo Banner */}
-            <div style={{ paddingTop: '20px', borderTop: '1px solid #f1f5f9' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                  <MessageCircle size={18} color="#2563eb" />
-                  <span>Đánh giá từ khách hàng</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => toast.success('Đang hiển thị đánh giá xác thực từ hệ thống')}
-                  style={{ background: 'transparent', border: 'none', color: '#2563eb', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Xem tất cả đánh giá &rarr;
-                </button>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr) 280px', gap: '16px' }}>
-                {/* Review 1 */}
-                <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '12px', border: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#dbeafe', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#1d4ed8', fontSize: '13px' }}>
-                      M
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>Nguyễn Văn Minh</div>
-                      <div style={{ fontSize: '11px', color: '#eab308' }}>★★★★★ <span style={{ color: '#0f172a', fontWeight: 700 }}>5.0</span></div>
-                    </div>
-                  </div>
-                  <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 4px', fontStyle: 'italic' }}>
-                    "Xe rất đẹp, dịch vụ chuyên nghiệp!"
-                  </p>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>12/04/2026</div>
-                </div>
-
-                {/* Review 2 */}
-                <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '12px', border: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#b91c1c', fontSize: '13px' }}>
-                      H
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>Trần Thị Hà</div>
-                      <div style={{ fontSize: '11px', color: '#eab308' }}>★★★★★ <span style={{ color: '#0f172a', fontWeight: 700 }}>5.0</span></div>
-                    </div>
-                  </div>
-                  <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 4px', fontStyle: 'italic' }}>
-                    "Thủ tục nhanh gọn, giá hợp lý."
-                  </p>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>08/04/2026</div>
-                </div>
-
-                {/* Review 3 */}
-                <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '12px', border: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#e0e7ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#4338ca', fontSize: '13px' }}>
-                      N
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>Lê Hoàng Nam</div>
-                      <div style={{ fontSize: '11px', color: '#eab308' }}>★★★★★ <span style={{ color: '#0f172a', fontWeight: 700 }}>5.0</span></div>
-                    </div>
-                  </div>
-                  <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 4px', fontStyle: 'italic' }}>
-                    "Sẽ tiếp tục ủng hộ XTMotoBike!"
-                  </p>
-                  <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>05/04/2026</div>
-                </div>
-
-                {/* Promo Card: Thuê xe Moto tại Đà Nẵng */}
-                <div
-                  style={{
-                    borderRadius: '12px',
-                    background: 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 60%, #3b82f6 100%)',
-                    padding: '14px',
-                    color: '#ffffff',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    position: 'relative',
-                    overflow: 'hidden'
-                  }}
-                >
-                  <div style={{ position: 'relative', zIndex: 1 }}>
-                    <div style={{ fontSize: '13.5px', fontWeight: 800, fontStyle: 'italic' }}>
-                      Thuê xe Moto tại Đà Nẵng
-                    </div>
-                    <div style={{ fontSize: '11.5px', opacity: 0.9, marginTop: '2px' }}>
-                      Khám phá thành phố biển cùng XTMotoBike!
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const bike = selectedBikeDetail;
-                      setSelectedBikeDetail(null);
-                      setBookingBike(bike);
-                    }}
-                    style={{
-                      background: '#ffffff',
-                      color: '#1d4ed8',
-                      border: 'none',
-                      borderRadius: '8px',
-                      padding: '6px 12px',
-                      fontSize: '11.5px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      alignSelf: 'flex-start',
-                      marginTop: '8px'
-                    }}
-                  >
-                    Khám phá ngay &rarr;
-                  </button>
-                </div>
-              </div>
-            </div>
+            <VehicleReviewsSection
+              vehicleId={selectedBikeDetail.id}
+              vehicleName={selectedBikeDetail.name}
+              showPromoCard
+              onReviewChanged={() => setAvailabilityRefreshTick(t => t + 1)}
+              onBookNow={() => {
+                const bike = selectedBikeDetail;
+                setSelectedBikeDetail(null);
+                setBookingBike(bike);
+              }}
+            />
 
           </div>
         </div>

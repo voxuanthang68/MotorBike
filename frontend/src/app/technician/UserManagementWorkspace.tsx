@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, CCCD_LENGTH, GPLX_LENGTH, sanitizePhoneInput, sanitizeCccdInput, sanitizeGplxInput } from '@/lib/phone';
 import {
   Users,
   UserPlus,
@@ -649,7 +650,7 @@ export default function UserManagementWorkspace({
                 </div>
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Số điện thoại *</label>
-                  <input type="text" required value={newPhone} onChange={e => setNewPhone(e.target.value)} placeholder="0905 xxx xxx" style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+                  <input type="tel" inputMode="numeric" maxLength={PHONE_MAX_LENGTH} pattern="0[0-9]{9}" required value={newPhone} onChange={e => setNewPhone(sanitizePhoneInput(e.target.value))} placeholder="0905123456" style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
                 </div>
               </div>
 
@@ -671,11 +672,11 @@ export default function UserManagementWorkspace({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Số CCCD</label>
-                  <input type="text" value={newCccd} onChange={e => setNewCccd(e.target.value)} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+                  <input type="tel" inputMode="numeric" maxLength={CCCD_LENGTH} value={newCccd} onChange={e => setNewCccd(sanitizeCccdInput(e.target.value))} placeholder="12 chữ số CCCD" style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
                 </div>
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Số GPLX</label>
-                  <input type="text" value={newGplx} onChange={e => setNewGplx(e.target.value)} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+                  <input type="tel" inputMode="numeric" maxLength={GPLX_LENGTH} value={newGplx} onChange={e => setNewGplx(sanitizeGplxInput(e.target.value))} placeholder="12 chữ số GPLX" style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
                 </div>
               </div>
 
@@ -720,7 +721,7 @@ export default function UserManagementWorkspace({
                 </div>
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>Số điện thoại</label>
-                  <input type="text" required value={editCustomer.phone} onChange={e => setEditCustomer({ ...editCustomer, phone: e.target.value })} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
+                  <input type="tel" inputMode="numeric" maxLength={PHONE_MAX_LENGTH} pattern="0[0-9]{9}" required value={editCustomer.phone} onChange={e => setEditCustomer({ ...editCustomer, phone: sanitizePhoneInput(e.target.value) })} style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }} />
                 </div>
               </div>
 

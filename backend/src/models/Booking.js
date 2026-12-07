@@ -4,6 +4,8 @@ const bookingSchema = new mongoose.Schema({
   bookingCode: { type: String, unique: true },
   customer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   bookingSource: { type: String, enum: ['online', 'walk_in'], default: 'online' },
+  customerOrigin: { type: String, enum: ['domestic', 'international'], default: 'domestic' },
+  tripScope: { type: String, enum: ['city', 'touring'], default: 'city' },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   vehicle: { type: mongoose.Schema.Types.ObjectId, ref: 'Vehicle', required: true },
   startDate: { type: Date, required: true },

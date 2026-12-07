@@ -3,6 +3,7 @@ import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { displayCleanInt, parseCleanInt } from '@/lib/phone';
 import { useAuthStore } from '@/store/authStore';
 
 const TYPE_LABELS: Record<string, { label: string; icon: string }> = {
@@ -437,19 +438,23 @@ export default function MaintenancePage() {
                 <div className="form-group">
                   <label className="form-label">Số KM trên đồng hồ</label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="VD: 12500"
                     className="form-input"
-                    value={odometer}
-                    onChange={e => setOdometer(Number(e.target.value))}
+                    value={displayCleanInt(odometer)}
+                    onChange={e => setOdometer(parseCleanInt(e.target.value, 7))}
                   />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Chi phí vật tư / bảo dưỡng (đ)</label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
                     className="form-input"
-                    value={cost}
-                    onChange={e => setCost(Number(e.target.value))}
+                    value={displayCleanInt(cost)}
+                    onChange={e => setCost(parseCleanInt(e.target.value, 9))}
                   />
                 </div>
               </div>

@@ -90,7 +90,7 @@ exports.createQrSession = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Số tiền tạo mã QR không hợp lệ.' });
     }
 
-    const allowedTypes = ['deposit', 'rental_fee', 'late_fee', 'damage_fee', 'refund', 'other'];
+    const allowedTypes = ['deposit', 'rental_fee', 'late_fee', 'damage_fee', 'fuel_fee', 'refund', 'other'];
     const resolvedType = allowedTypes.includes(type) ? type : 'rental_fee';
 
     // Invalidate previous active QR sessions for the same booking or ad-hoc user session

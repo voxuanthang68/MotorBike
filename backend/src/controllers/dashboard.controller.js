@@ -16,16 +16,21 @@ exports.getDashboard = async (req, res) => {
     // 1. Vehicle stats & Fleet breakdown
     const totalVehicles = await Vehicle.countDocuments({ isActive: { $ne: false } });
     const availableVehicles = await Vehicle.countDocuments({ status: 'available', isActive: { $ne: false } });
+    const reservedVehicles = await Vehicle.countDocuments({ status: 'reserved', isActive: { $ne: false } });
     const rentedVehicles = await Vehicle.countDocuments({ status: 'rented', isActive: { $ne: false } });
     const maintenanceVehicles = await Vehicle.countDocuments({ status: 'maintenance', isActive: { $ne: false } });
     const retiredVehicles = await Vehicle.countDocuments({ status: { $in: ['retired', 'broken'] }, isActive: { $ne: false } });
 
-    const utilizationRate = totalVehicles > 0 ? Math.round((rentedVehicles / totalVehicles) * 100) : 0;
+    const utilizationRate = totalVehicles > 0 ? Math.round(((rentedVehicles + reservedVehicles) / totalVehicles) * 100) : 0;
 
     const fleetStatus = {
       available: {
         count: availableVehicles,
         percentage: totalVehicles > 0 ? Math.round((availableVehicles / totalVehicles) * 100) : 0
+      },
+      reserved: {
+        count: reservedVehicles,
+        percentage: totalVehicles > 0 ? Math.round((reservedVehicles / totalVehicles) * 100) : 0
       },
       rented: {
         count: rentedVehicles,

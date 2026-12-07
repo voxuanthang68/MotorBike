@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
+import { PHONE_MAX_LENGTH, sanitizePhoneInput } from '@/lib/phone';
 
 const ROLE_CONFIG: Record<string, { label: string; color: string; desc: string }> = {
   owner: { label: 'Chủ cửa hàng', color: '#f97316', desc: 'Toàn quyền kiểm soát hệ thống & tài chính' },
@@ -467,9 +468,12 @@ export default function OwnerStaffManager() {
                     Số điện thoại
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={PHONE_MAX_LENGTH}
+                    pattern="0[0-9]{9}"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => setPhone(sanitizePhoneInput(e.target.value))}
                     placeholder="0901234567"
                     style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
                   />

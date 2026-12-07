@@ -8,38 +8,8 @@ const Vehicle = require('../models/Vehicle');
 const User = require('../models/User');
 const { protect, authorize } = require('../middleware/auth');
 
-// Flexible auth middleware: accepts Bearer token or falls back to admin user
-const checkAuthOrAdmin = async (req, res, next) => {
-  try {
-    let token;
-    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-      token = req.headers.authorization.split(' ')[1];
-    }
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-        const user = await User.findById(decoded.id).select('-password');
-        if (user && user.isActive) {
-          req.user = user;
-          return next();
-        }
-      } catch (e) {
-        // Token invalid, fall back to admin
-      }
-    }
-    // Fallback to active admin or staff user
-    const defaultUser = await User.findOne({ role: { $in: ['owner', 'admin', 'manager', 'receptionist', 'staff'] } }) || await User.findOne();
-    if (defaultUser) {
-      req.user = defaultUser;
-    } else {
-      req.user = { _id: new mongoose.Types.ObjectId(), fullName: 'Quản trị viên', role: 'admin' };
-    }
-    next();
-  } catch (err) {
-    req.user = { _id: new mongoose.Types.ObjectId(), fullName: 'Quản trị viên', role: 'admin' };
-    next();
-  }
-};
+// Strict JWT auth middleware for all contract endpoints
+const checkAuthOrAdmin = protect;
 
 // Safely find contract by MongoDB ObjectId, contractCode, or seed- prefixed ID
 const findContract = async (id) => {
