@@ -9,7 +9,7 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const RepairOrder = require('../models/RepairOrder');
 const ReturnInspection = require('../models/ReturnInspection');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, requirePermission } = require('../middleware/auth');
 
 // Strict JWT auth middleware for all contract endpoints
 const checkAuthOrAdmin = protect;
@@ -666,7 +666,7 @@ router.put('/:id', checkAuthOrAdmin, async (req, res) => {
 });
 
 // @DELETE /api/contracts/:id - Cancel or permanently delete contract (?permanent=true)
-router.delete('/:id', checkAuthOrAdmin, async (req, res) => {
+router.delete('/:id', checkAuthOrAdmin, requirePermission('contracts', 'delete'), async (req, res) => {
   try {
     if (req.user?.role === 'customer') {
       return res.status(403).json({ success: false, message: 'Bạn không có quyền xóa hợp đồng.' });

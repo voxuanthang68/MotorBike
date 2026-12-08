@@ -71,6 +71,23 @@ export default function CustomersManagementPage() {
   const [editRiskReason, setEditRiskReason] = useState('');
   const [editNotes, setEditNotes] = useState('');
 
+  // Fetch live permissions from Role Permission Matrix
+  const { data: myPermissionsData } = useQuery({
+    queryKey: ['my-permissions'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/permissions/me');
+        return res.data?.permissions || {};
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 10000,
+  });
+  const canCreateCustomer = Boolean(myPermissionsData?.customers?.create);
+  const canUpdateCustomer = Boolean(myPermissionsData?.customers?.update);
+  const canDeleteCustomer = Boolean(myPermissionsData?.customers?.delete);
+
   // Fetch customers
   const { data: customersData, isLoading } = useQuery({
     queryKey: ['customers-list', appliedFilters],
@@ -682,76 +699,82 @@ export default function CustomersManagementPage() {
                           </button>
 
                           {/* Sửa */}
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(c)}
-                            style={{
-                              padding: '5px 10px',
-                              borderRadius: '8px',
-                              border: '1px solid #cbd5e1',
-                              background: '#f8fafc',
-                              color: '#334155',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              lineHeight: 1.2,
-                            }}
-                          >
-                            Sửa
-                          </button>
+                          {canUpdateCustomer && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(c)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid #cbd5e1',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                lineHeight: 1.2,
+                              }}
+                            >
+                              Sửa
+                            </button>
+                          )}
 
                           {/* Chặn / Bỏ chặn */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isHighRisk) {
-                                if (window.confirm(`Bạn có chắc muốn bỏ chặn khách hàng ${c.fullName}?`)) {
-                                  toggleBlacklistMutation.mutate({ id: c._id, isBlacklisted: false });
+                          {canUpdateCustomer && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isHighRisk) {
+                                  if (window.confirm(`Bạn có chắc muốn bỏ chặn khách hàng ${c.fullName}?`)) {
+                                    toggleBlacklistMutation.mutate({ id: c._id, isBlacklisted: false });
+                                  }
+                                } else {
+                                  const reason = window.prompt(`Nhập lý do đưa khách hàng ${c.fullName} vào danh sách rủi ro (Chặn):`);
+                                  if (reason !== null) {
+                                    toggleBlacklistMutation.mutate({ id: c._id, isBlacklisted: true, riskReason: reason });
+                                  }
                                 }
-                              } else {
-                                const reason = window.prompt(`Nhập lý do đưa khách hàng ${c.fullName} vào danh sách rủi ro (Chặn):`);
-                                if (reason !== null) {
-                                  toggleBlacklistMutation.mutate({ id: c._id, isBlacklisted: true, riskReason: reason });
-                                }
-                              }
-                            }}
-                            style={{
-                              padding: '5px 10px',
-                              borderRadius: '8px',
-                              border: isHighRisk ? '1px solid #6ee7b7' : '1px solid #fcd34d',
-                              background: isHighRisk ? '#ecfdf5' : '#fffbeb',
-                              color: isHighRisk ? '#047857' : '#b45309',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              lineHeight: 1.2,
-                            }}
-                          >
-                            {isHighRisk ? 'Bỏ chặn' : 'Chặn'}
-                          </button>
+                              }}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '8px',
+                                border: isHighRisk ? '1px solid #6ee7b7' : '1px solid #fcd34d',
+                                background: isHighRisk ? '#ecfdf5' : '#fffbeb',
+                                color: isHighRisk ? '#047857' : '#b45309',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                lineHeight: 1.2,
+                              }}
+                            >
+                              {isHighRisk ? 'Bỏ chặn' : 'Chặn'}
+                            </button>
+                          )}
 
-                          {/* Xoá */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm(`Bạn có chắc muốn xóa khách hàng ${c.fullName}?`)) {
-                                deleteCustomerMutation.mutate(c._id);
-                              }
-                            }}
-                            style={{
-                              padding: '5px 10px',
-                              borderRadius: '8px',
-                              border: '1px solid #fecaca',
-                              background: '#fef2f2',
-                              color: '#dc2626',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              lineHeight: 1.2,
-                            }}
-                          >
-                            Xoá
-                          </button>
+                          {/* Xoá (chỉ hiển thị nếu có quyền delete theo ma trận phân quyền) */}
+                          {canDeleteCustomer && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm(`Bạn có chắc muốn xóa khách hàng ${c.fullName}?`)) {
+                                  deleteCustomerMutation.mutate(c._id);
+                                }
+                              }}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid #fecaca',
+                                background: '#fef2f2',
+                                color: '#dc2626',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                lineHeight: 1.2,
+                              }}
+                            >
+                              Xoá
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

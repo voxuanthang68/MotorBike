@@ -72,6 +72,21 @@ export default function ContractsDashboardPage() {
   const [extendNote, setExtendNote] = useState<string>('');
   const [deleteTargetContract, setDeleteTargetContract] = useState<any | null>(null);
 
+  // Fetch live permissions from Role Permission Matrix
+  const { data: myPermissionsData } = useQuery({
+    queryKey: ['my-permissions'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/permissions/me');
+        return res.data?.permissions || {};
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 10000,
+  });
+  const canDeleteContract = Boolean(myPermissionsData?.contracts?.delete);
+
   // E-sign state
   const contractCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawingContract, setIsDrawingContract] = useState(false);
@@ -905,15 +920,15 @@ export default function ContractsDashboardPage() {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
               <thead>
                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontSize: '11.5px', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                  <th style={{ padding: '12px 10px', textAlign: 'center', width: '44px' }}>STT</th>
-                  <th style={{ padding: '12px 12px' }}>Mã HĐ</th>
-                  <th style={{ padding: '12px 12px' }}>Xe thuê</th>
-                  <th style={{ padding: '12px 12px' }}>Khách hàng</th>
-                  <th style={{ padding: '12px 12px' }}>Thời gian thuê</th>
-                  <th style={{ padding: '12px 12px', textAlign: 'right' }}>Tổng tiền</th>
-                  <th style={{ padding: '12px 12px', textAlign: 'right' }}>Còn lại</th>
-                  <th style={{ padding: '12px 12px', textAlign: 'center' }}>Trạng thái</th>
-                  <th style={{ padding: '12px 14px', textAlign: 'right' }}>Thao tác</th>
+                  <th style={{ padding: '10px 6px', textAlign: 'center', width: '38px' }}>STT</th>
+                  <th style={{ padding: '10px 8px' }}>Mã HĐ</th>
+                  <th style={{ padding: '10px 8px' }}>Xe thuê</th>
+                  <th style={{ padding: '10px 8px' }}>Khách hàng</th>
+                  <th style={{ padding: '10px 8px' }}>Thời gian thuê</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'right' }}>Tổng tiền</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'right' }}>Còn lại</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'center' }}>Trạng thái</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'right', width: '240px' }}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -933,12 +948,12 @@ export default function ContractsDashboardPage() {
                       onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
                     >
                       {/* 0. STT */}
-                      <td style={{ padding: '12px 10px', verticalAlign: 'middle', textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
+                      <td style={{ padding: '10px 6px', verticalAlign: 'middle', textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
                         {idx + 1}
                       </td>
 
                       {/* 1. Mã HĐ */}
-                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                      <td style={{ padding: '10px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ fontWeight: 800, color: '#0f172a' }}>
                           {c.contractCode || `HD${c._id.slice(-4).toUpperCase()}`}
                         </div>
@@ -961,18 +976,18 @@ export default function ContractsDashboardPage() {
                       </td>
 
                       {/* 2. Xe */}
-                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                      <td style={{ padding: '10px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ fontWeight: 800, color: '#0f172a' }}>
                           {c.vehicleInfo?.licensePlate || c.vehicle?.licensePlate || 'Chưa gán xe'}
                         </div>
-                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {c.vehicleInfo?.name || c.vehicle?.name || '---'}
                         </div>
                       </td>
 
                       {/* 3. Khách hàng */}
-                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                        <div style={{ fontWeight: 800, color: '#0f172a' }}>
+                      <td style={{ padding: '10px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 800, color: '#0f172a', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {c.customerInfo?.fullName || c.customer?.fullName || 'Khách lẻ'}
                         </div>
                         <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
@@ -981,7 +996,7 @@ export default function ContractsDashboardPage() {
                       </td>
 
                       {/* 4. Thời gian thuê */}
-                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap', color: '#334155', fontSize: '12px' }}>
+                      <td style={{ padding: '10px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap', color: '#334155', fontSize: '11.5px' }}>
                         <div style={{ fontWeight: 600 }}>Nhận: {formatDate(c.startDate)}</div>
                         <div style={{ color: '#64748b', marginTop: '2px' }}>
                           Trả: {formatDate(c.actualReturnDate || c.endDate)}
@@ -990,19 +1005,19 @@ export default function ContractsDashboardPage() {
                       </td>
 
                       {/* 5. Tổng tiền */}
-                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700, color: '#0f172a' }}>
+                      <td style={{ padding: '10px 8px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700, color: '#0f172a' }}>
                         {formatMoney(c.totalPayable || c.totalRentalFee)}
                       </td>
 
                       {/* 6. Còn lại */}
-                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800 }}>
+                      <td style={{ padding: '10px 8px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800 }}>
                         <span style={{ color: remainingDebt > 0 ? '#dc2626' : '#059669' }}>
                           {formatMoney(remainingDebt)}
                         </span>
                       </td>
 
                       {/* 7. Trạng thái */}
-                      <td style={{ padding: '12px 12px', verticalAlign: 'middle', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                      <td style={{ padding: '10px 8px', verticalAlign: 'middle', textAlign: 'center', whiteSpace: 'nowrap' }}>
                         {c.status === 'completed' ? (
                           <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#f1f5f9', color: '#475569' }}>
                             Đã trả
@@ -1042,8 +1057,8 @@ export default function ContractsDashboardPage() {
                       </td>
 
                       {/* 9. Thao tác Action Buttons */}
-                      <td style={{ padding: '12px 16px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center', fontSize: '11.5px', fontWeight: 700 }}>
+                      <td style={{ padding: '10px 10px', verticalAlign: 'middle', textAlign: 'right', width: '240px', minWidth: '210px' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', justifyContent: 'flex-end', alignItems: 'center', fontSize: '11.5px', fontWeight: 700 }}>
                           
                           {/* Chi tiết */}
                           <button
@@ -1272,29 +1287,31 @@ export default function ContractsDashboardPage() {
                             Ảnh
                           </button>
 
-                          {/* Xóa */}
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTargetContract(c)}
-                            disabled={deleteMutation.isPending}
-                            title={`Xóa hợp đồng ${c.contractCode}`}
-                            style={{
-                              background: '#fef2f2',
-                              border: '1px solid #fecaca',
-                              color: '#dc2626',
-                              cursor: 'pointer',
-                              padding: '5px 9px',
-                              borderRadius: '6px',
-                              fontWeight: 700,
-                              fontSize: '11.5px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px'
-                            }}
-                          >
-                            <Trash2 style={{ width: '12px', height: '12px' }} />
-                            <span>Xóa</span>
-                          </button>
+                          {/* Xóa (chỉ hiển thị nếu có quyền delete theo ma trận phân quyền) */}
+                          {canDeleteContract && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTargetContract(c)}
+                              disabled={deleteMutation.isPending}
+                              title={`Xóa hợp đồng ${c.contractCode}`}
+                              style={{
+                                background: '#fef2f2',
+                                border: '1px solid #fecaca',
+                                color: '#dc2626',
+                                cursor: 'pointer',
+                                padding: '5px 9px',
+                                borderRadius: '6px',
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              <Trash2 style={{ width: '12px', height: '12px' }} />
+                              <span>Xóa</span>
+                            </button>
+                          )}
 
                         </div>
                       </td>
@@ -1987,14 +2004,16 @@ export default function ContractsDashboardPage() {
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => setDeleteTargetContract(showDetailModal)}
-                  style={{ padding: '8px 14px', background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', borderRadius: '6px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <Trash2 style={{ width: '15px', height: '15px' }} />
-                  <span>Xóa hợp đồng</span>
-                </button>
+                {canDeleteContract && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTargetContract(showDetailModal)}
+                    style={{ padding: '8px 14px', background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', borderRadius: '6px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
+                  >
+                    <Trash2 style={{ width: '15px', height: '15px' }} />
+                    <span>Xóa hợp đồng</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => window.print()}

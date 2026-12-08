@@ -287,6 +287,138 @@ export default function ReturnInspectionWorkspace({
     );
   }
 
+  if (viewMode === 'completed') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <h1 style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a', margin: '0 0 4px', letterSpacing: '-0.3px' }}>
+              Danh sách xe đã hoàn tất kiểm tra
+            </h1>
+            <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
+              Lưu trữ kết quả kiểm định 8 hạng mục các xe đã hoàn tất kiểm tra (chỉ xem)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenNewModal}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: '#2563eb',
+              color: '#ffffff',
+              border: 'none',
+              padding: '10px 18px',
+              borderRadius: '10px',
+              fontSize: '13.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              boxShadow: '0 4px 12px rgba(37, 99, 235, 0.25)'
+            }}
+          >
+            <Plus size={16} />
+            <span>Tiếp nhận xe trả mới ({returnedBookings.length})</span>
+          </button>
+        </div>
+
+        {modeSwitcher}
+
+        <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', textAlign: 'left' }}>
+              <thead>
+                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontSize: '11.5px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  <th style={{ padding: '12px 10px', textAlign: 'center', width: '48px' }}>STT</th>
+                  <th style={{ padding: '12px 12px' }}>Mã phiếu / Đơn</th>
+                  <th style={{ padding: '12px 12px' }}>Xe &amp; Biển số</th>
+                  <th style={{ padding: '12px 12px' }}>Khách hàng</th>
+                  <th style={{ padding: '12px 12px' }}>ODO &amp; Nhiên liệu</th>
+                  <th style={{ padding: '12px 12px', textAlign: 'center' }}>Kết quả</th>
+                  <th style={{ padding: '12px 12px' }}>Ghi chú / KTV</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredInspections.map((ins, idx) => {
+                  const isDamaged = ins.status === 'damaged' || Boolean(ins.hasDamageReport);
+                  const normalCnt = (ins.checklist || []).filter(c => c.status === 'normal').length;
+                  const dmgCnt = (ins.checklist || []).filter(c => c.status === 'damage').length;
+                  const driven = Math.max(0, Number(ins.returnOdometer || 0) - Number(ins.deliveryOdometer || 0));
+                  return (
+                    <tr key={ins.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: '12px 10px', textAlign: 'center', fontWeight: 700, color: '#64748b' }}>
+                        #{idx + 1}
+                      </td>
+                      <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 800, color: '#0f172a' }}>{ins.inspectionCode}</div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                          Đơn: {ins.bookingCode || '---'}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                          Trả: {ins.returnDate || '---'}
+                        </div>
+                      </td>
+                      <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 800, color: '#0f172a' }}>{ins.vehicleName}</div>
+                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#2563eb', marginTop: '2px' }}>
+                          {ins.licensePlate}
+                        </div>
+                      </td>
+                      <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{ins.customerName}</div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                          {ins.customerPhone || '---'}
+                        </div>
+                      </td>
+                      <td style={{ padding: '12px 12px', whiteSpace: 'nowrap', color: '#334155' }}>
+                        <div>
+                          {Number(ins.deliveryOdometer || 0).toLocaleString('vi-VN')} →{' '}
+                          <strong>{Number(ins.returnOdometer || 0).toLocaleString('vi-VN')} km</strong>
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                          +{driven.toLocaleString('vi-VN')} km • Xăng: {ins.fuelLevel ?? 100}%
+                        </div>
+                      </td>
+                      <td style={{ padding: '12px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            background: isDamaged ? '#fef2f2' : '#ecfdf5',
+                            color: isDamaged ? '#dc2626' : '#059669',
+                            border: `1px solid ${isDamaged ? '#fecaca' : '#a7f3d0'}`,
+                          }}
+                        >
+                          {isDamaged ? '⚠ Có hư hỏng' : '✓ Đã xác nhận đạt'}
+                        </span>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
+                          {normalCnt} bình thường{dmgCnt > 0 ? ` • ${dmgCnt} hư hỏng` : ''}
+                        </div>
+                      </td>
+                      <td style={{ padding: '12px 12px', maxWidth: '240px' }}>
+                        <div style={{ fontSize: '12px', color: '#334155', lineHeight: 1.4 }}>
+                          {ins.notes || 'Không có ghi chú thêm'}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '3px' }}>
+                          KTV: <strong>{ins.inspectorName || 'Kỹ thuật viên'}</strong>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Computed metrics for active inspection
   const normalCount = activeIns.checklist.filter(c => c.status === 'normal').length;
   const damageCount = activeIns.checklist.filter(c => c.status === 'damage').length;

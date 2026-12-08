@@ -3,7 +3,7 @@ const router = express.Router();
 const User = require('../models/User');
 const { validatePhone, validateCccd, validateDrivingLicense } = require('../utils/phoneValidator');
 const Contract = require('../models/Contract');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, requirePermission } = require('../middleware/auth');
 
 router.use(protect);
 router.use(authorize('owner', 'admin', 'receptionist', 'support', 'technician', 'accountant'));
@@ -136,7 +136,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // 3. POST /api/customers - Create new customer in admin
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('customers', 'create'), async (req, res) => {
   try {
     const {
       fullName,
@@ -340,7 +340,7 @@ router.put('/:id/blacklist', async (req, res) => {
 });
 
 // 6. DELETE /api/customers/:id - Remove customer
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('customers', 'delete'), async (req, res) => {
   try {
     const customer = await User.findOne({ _id: req.params.id, role: 'customer' });
     if (!customer) {

@@ -214,6 +214,10 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
         checkInImages: b.checkInImages,
         checkInCustomerSignature: b.checkInCustomerSignature,
         checkInStaffSignature: b.checkInSignature,
+        returnStatus: b.returnStatus || 'not_returned',
+        repairSummary: b.repairSummary || null,
+        inspectionSummary: b.inspectionSummary || null,
+        booking: b,
         status: b.status,
       };
 
@@ -288,6 +292,35 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Không thể xác nhận trả xe');
+    },
+  });
+
+  // Send vehicle to Technician for 8-point inspection before settling return
+  const sendToInspectionMutation = useMutation({
+    mutationFn: async (bookingId: string) => {
+      const res = await api.put(`/bookings/${bookingId}/customer-return`, {
+        note: 'Khách đã mang xe đến trả tại quầy — Lễ tân chuyển sang Kỹ thuật viên kiểm tra tình trạng xe',
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success('Đã chuyển xe sang Kỹ thuật viên kiểm tra! Vui lòng chờ KTV nghiệm thu trước khi hoàn tất.');
+      queryClient.invalidateQueries({ queryKey: ['contracts-today'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings-today'] });
+      queryClient.invalidateQueries({ queryKey: ['contracts'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings-schedule'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setReturnModalContract((prev: any) => {
+        if (!prev) return prev;
+        const nextBooking =
+          prev.booking && typeof prev.booking === 'object'
+            ? { ...prev.booking, returnStatus: 'customer_returned' }
+            : prev.booking;
+        return { ...prev, returnStatus: 'customer_returned', booking: nextBooking, _localReturnStatus: 'customer_returned' };
+      });
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Không thể chuyển xe sang Kỹ thuật viên kiểm tra.');
     },
   });
 
@@ -843,36 +876,62 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
                     >
                       Giao xe
                     </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        setReturnDate(new Date().toISOString().slice(0, 16));
-                        setReturnOdometer(
-                          (item.checkInOdometer || 15000) + 120
-                        );
-                        setReturnExtraFee(item.remainingDebt || 0);
-                        setReturnPaymentMethod('cash');
-                        setReturnDebtSettled(false);
-                        setReturnQrPaidSession(null);
-                        setReturnNote('');
-                        setReturnModalContract(item);
-                      }}
-                      style={{
-                        background: '#059669',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: '6px',
-                        padding: '10px 14px',
-                        fontSize: '13.5px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        textAlign: 'center',
-                        transition: 'background 0.15s ease',
-                      }}
-                    >
-                      Nhận lại xe
-                    </button>
-                  )}
+                  ) : (() => {
+                    const rStatus =
+                      item.returnStatus ||
+                      (typeof item.booking === 'object' ? item.booking?.returnStatus : undefined) ||
+                      'not_returned';
+                    const rep = item.repairSummary;
+                    const isWaitingTech = rStatus === 'customer_returned' || rStatus === 'tech_accepted';
+                    const isWaitingCustApprove = rStatus === 'inspected' && rep && ['waiting_quote', 'waiting_approval'].includes(rep.status);
+                    const isReadyToSettle = rStatus === 'inspected' && !isWaitingCustApprove;
+                    const isRepairApproved = rep && ['customer_approved', 'in_progress', 'waiting_acceptance', 'completed'].includes(rep.status);
+                    const approvedRepairFee = isRepairApproved ? Number(rep.actualCost ?? rep.totalEstimatedCost ?? 0) : 0;
+
+                    return (
+                      <button
+                        onClick={() => {
+                          setReturnDate(new Date().toISOString().slice(0, 16));
+                          setReturnOdometer(
+                            item.inspectionSummary?.returnOdometer ||
+                              (item.checkInOdometer || 15000) + 120
+                          );
+                          setReturnExtraFee((item.remainingDebt || 0) + approvedRepairFee);
+                          setReturnPaymentMethod('cash');
+                          setReturnDebtSettled(false);
+                          setReturnQrPaidSession(null);
+                          setReturnNote('');
+                          setReturnModalContract(item);
+                        }}
+                        style={{
+                          background: isWaitingTech
+                            ? '#d97706'
+                            : isWaitingCustApprove
+                            ? '#ea580c'
+                            : isReadyToSettle
+                            ? '#059669'
+                            : '#2563eb',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '6px',
+                          padding: '10px 14px',
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          textAlign: 'center',
+                          transition: 'background 0.15s ease',
+                        }}
+                      >
+                        {isWaitingTech
+                          ? 'Chờ KTV kiểm tra'
+                          : isWaitingCustApprove
+                          ? 'Chờ khách duyệt thay thế'
+                          : isReadyToSettle
+                          ? 'Quyết toán & Nhận xe'
+                          : 'Nhận lại xe'}
+                      </button>
+                    );
+                  })()}
 
                   {/* Button 2: Chi tiết */}
                   <button
@@ -991,16 +1050,44 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
             </div>
 
             {(() => {
-              const debtAmount = Math.max(0, Number(returnModalContract.remainingDebt || 0));
+              const linkedBookingId = returnModalContract.isBookingOnly
+                ? returnModalContract._id
+                : (typeof returnModalContract.booking === 'object' ? returnModalContract.booking?._id : returnModalContract.booking);
+              const rStatus =
+                returnModalContract._localReturnStatus ||
+                returnModalContract.returnStatus ||
+                (typeof returnModalContract.booking === 'object' ? returnModalContract.booking?.returnStatus : undefined) ||
+                'not_returned';
+              const rep = returnModalContract.repairSummary;
+              const isWaitingTech = rStatus === 'customer_returned' || rStatus === 'tech_accepted';
+              const isWaitingCustApprove = rStatus === 'inspected' && rep && ['waiting_quote', 'waiting_approval'].includes(rep.status);
+              const isRepairApproved = rep && ['customer_approved', 'in_progress', 'waiting_acceptance', 'completed'].includes(rep.status);
+              const approvedRepairFee = isRepairApproved ? Number(rep.actualCost ?? rep.totalEstimatedCost ?? 0) : 0;
+
+              const needKtvFirst = Boolean(linkedBookingId && rStatus !== 'inspected');
+              const waitingCustRepair = Boolean(isWaitingCustApprove);
+
+              const debtAmount = Math.max(0, Number(returnModalContract.remainingDebt || 0)) + approvedRepairFee;
               const collectedAmount = Number(returnExtraFee) || 0;
               const stillOwes = Math.max(0, debtAmount - collectedAmount);
               const needsDebtSettlement = debtAmount > 0;
-              const canCompleteReturn = !needsDebtSettlement || (collectedAmount >= debtAmount && returnDebtSettled);
+              const canCompleteReturn =
+                !needKtvFirst &&
+                !waitingCustRepair &&
+                (!needsDebtSettlement || (collectedAmount >= debtAmount && returnDebtSettled));
 
               return (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (needKtvFirst) {
+                      toast.error('Vui lòng chuyển xe sang Kỹ thuật viên kiểm tra xong trước khi hoàn tất nhận xe!');
+                      return;
+                    }
+                    if (waitingCustRepair) {
+                      toast.error('Đang chờ khách hàng xác nhận báo giá thay thế phụ tùng trên Portal!');
+                      return;
+                    }
                     if (needsDebtSettlement && collectedAmount < debtAmount) {
                       toast.error(`Khách còn thiếu ${formatMoney(stillOwes)}. Vui lòng thu đủ công nợ trước khi nhận lại xe!`);
                       return;
@@ -1019,11 +1106,93 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
                         actualReturnDate: returnDate,
                         checkOutOdometer: returnOdometer ? Number(returnOdometer) : undefined,
                         returnNote: returnNote,
+                        damageFee: approvedRepairFee,
                         finalPaymentAmount: collectedAmount,
                       },
                     });
                   }}
                 >
+                  {/* KIỂM TRA KỸ THUẬT & BÁO GIÁ THAY THẾ PHỤ TÙNG */}
+                  {linkedBookingId && (
+                    rStatus === 'not_returned' ? (
+                      <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#92400e', marginBottom: '4px' }}>
+                          Bước 1: Chuyển xe sang Kỹ thuật viên kiểm tra trước khi hoàn tất
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#78350f', marginBottom: '10px', lineHeight: 1.5 }}>
+                          Xe chưa được KTV kiểm tra 8 hạng mục. Vui lòng chuyển sang KTV kiểm định trước — nếu có hư hỏng cần thay thế phụ tùng, khách sẽ xác nhận trên Portal và hệ thống tự cộng tiền vào đây.
+                        </div>
+                        <button
+                          type="button"
+                          disabled={sendToInspectionMutation.isPending}
+                          onClick={() => sendToInspectionMutation.mutate(linkedBookingId)}
+                          style={{
+                            padding: '8px 14px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: '#d97706',
+                            color: '#ffffff',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {sendToInspectionMutation.isPending ? 'Đang chuyển KTV...' : '🔧 Chuyển sang Kỹ thuật viên kiểm tra ngay'}
+                        </button>
+                      </div>
+                    ) : isWaitingTech ? (
+                      <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#b45309', marginBottom: '4px' }}>
+                          ⏳ Đang chờ Kỹ thuật viên kiểm tra xe...
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#78350f', lineHeight: 1.5 }}>
+                          {rStatus === 'tech_accepted'
+                            ? 'KTV đã tiếp nhận xe và đang kiểm tra 8 hạng mục. Vui lòng đợi KTV hoàn tất mới bấm Hoàn tất nhận xe.'
+                            : 'Đã gửi sang màn hình Kỹ thuật viên (/technician). Vui lòng đợi KTV tiếp nhận và kiểm tra xong.'}
+                        </div>
+                      </div>
+                    ) : waitingCustRepair ? (
+                      <div style={{ background: '#fff7ed', border: '1px solid #fdba74', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#9a3412', marginBottom: '4px' }}>
+                          ⚠️ Phát hiện hư hỏng — Đang chờ khách xác nhận thay thế phụ tùng
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#7c2d12', lineHeight: 1.5 }}>
+                          Phiếu <strong>{rep.code}</strong> ({rep.proposedSolution}) • Dự kiến:{' '}
+                          <strong>{formatMoney(rep.totalEstimatedCost)}</strong>. Đang chờ khách bấm <strong>Đồng ý sửa chữa</strong> trên Portal.
+                        </div>
+                      </div>
+                    ) : isRepairApproved ? (
+                      <div style={{ background: '#eff6ff', border: '1px solid #93c5fd', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#1d4ed8', marginBottom: '6px' }}>
+                          ✅ Khách đã xác nhận thay thế phụ tùng ({rep.code}) — Đã cộng +{formatMoney(approvedRepairFee)}
+                        </div>
+                        {Array.isArray(rep.parts) && rep.parts.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            {rep.parts.map((p: any, idx: number) => (
+                              <span
+                                key={idx}
+                                style={{
+                                  fontSize: '11.5px',
+                                  fontWeight: 600,
+                                  background: '#ffffff',
+                                  border: '1px solid #bfdbfe',
+                                  color: '#1e3a8a',
+                                  padding: '3px 8px',
+                                  borderRadius: '999px',
+                                }}
+                              >
+                                {p.partName || p.name} ×{p.quantity || 1} ({formatMoney(p.totalPrice || p.unitPrice)})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '10px 14px', marginBottom: '14px', fontSize: '12.5px', color: '#065f46', fontWeight: 700 }}>
+                        ✅ Kỹ thuật viên đã kiểm tra xe đạt yêu cầu. Lễ tân có thể thu tiền và hoàn tất nhận xe.
+                      </div>
+                    )
+                  )}
                   <div style={{ marginBottom: '14px' }}>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
                       Thời gian nhận xe thực tế *
@@ -1255,6 +1424,10 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
                     >
                       {returnMutation.isPending
                         ? 'Đang lưu...'
+                        : needKtvFirst
+                        ? 'Chờ KTV kiểm tra xe xong...'
+                        : waitingCustRepair
+                        ? 'Chờ khách xác nhận thay thế...'
                         : needsDebtSettlement && !canCompleteReturn
                         ? 'Cần thu đủ nợ trước khi trả xe'
                         : 'Xác nhận nhận lại xe'}
