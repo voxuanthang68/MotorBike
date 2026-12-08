@@ -175,7 +175,10 @@ function mapRepair(doc) {
  */
 async function getEligibleReturnedBookings() {
   const [bookings, existingInspections] = await Promise.all([
-    Booking.find({ status: { $ne: 'cancelled' } })
+    Booking.find({
+      status: { $ne: 'cancelled' },
+      returnStatus: 'customer_returned'
+    })
       .populate('customer', 'fullName phone email cccd drivingLicense address')
       .populate('vehicle', 'name brand licensePlate type odometer mainImage images year engineCC color status isActive')
       .sort({ customerReturnedAt: -1, checkOutTime: -1, updatedAt: -1 }),
@@ -183,34 +186,14 @@ async function getEligibleReturnedBookings() {
   ]);
 
   const inspectedBookingIds = new Set(existingInspections.map(i => String(i.booking)));
-  const activeUnreturnedVehicleIds = new Set();
-
-  for (const b of bookings) {
-    if (b.status === 'active' && b.returnStatus !== 'customer_returned' && b.vehicle && b.vehicle.isActive !== false) {
-      activeUnreturnedVehicleIds.add(String(b.vehicle._id || b.vehicle));
-    }
-  }
-
   const eligible = [];
-  const seenVehicleIds = new Set();
 
   for (const b of bookings) {
     if (!b.vehicle || b.vehicle.isActive === false) continue;
     const bid = String(b._id);
-    const vid = String(b.vehicle._id || b.vehicle);
-
-    // Inspect at most the single most recent booking per physical vehicle
-    if (seenVehicleIds.has(vid)) continue;
-    seenVehicleIds.add(vid);
-
     if (inspectedBookingIds.has(bid)) continue;
-    if (b.returnStatus === 'tech_accepted' || b.returnStatus === 'inspected') continue;
-    if (activeUnreturnedVehicleIds.has(vid)) continue;
 
-    // Strictly require a real customer/counter return awaiting technical acceptance
-    if (b.returnStatus === 'customer_returned') {
-      eligible.push({ booking: b, returnSource: 'customer_returned' });
-    }
+    eligible.push({ booking: b, returnSource: 'customer_returned' });
   }
 
   if (eligible.length === 0) return [];

@@ -12,6 +12,7 @@ import StandardRentalContractDocument, {
   mapContractToStandardData,
 } from '@/components/contract/StandardRentalContractDocument';
 import HandoverProtocolModal from '@/components/booking/HandoverProtocolModal';
+import VietQrPaymentBox from '@/components/payment/VietQrPaymentBox';
 import {
   Search,
   Plus,
@@ -58,6 +59,9 @@ export default function ContractsDashboardPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState<any | null>(null);
   const [showReturnModal, setShowReturnModal] = useState<any | null>(null);
+  const [returnPayMethod, setReturnPayMethod] = useState<'cash' | 'qr'>('cash');
+  const [returnCashConfirmed, setReturnCashConfirmed] = useState(false);
+  const [returnQrPaidSession, setReturnQrPaidSession] = useState<any | null>(null);
   const [showEditModal, setShowEditModal] = useState<any | null>(null);
   const [showImagesModal, setShowImagesModal] = useState<any | null>(null);
   const [showSignModal, setShowSignModal] = useState<any | null>(null);
@@ -404,6 +408,34 @@ export default function ContractsDashboardPage() {
     },
   });
 
+  const sendToInspectionMutation = useMutation({
+    mutationFn: async (bookingId: string) => {
+      const res = await api.put(`/bookings/${bookingId}/customer-return`, {
+        note: 'Khách đã mang xe đến trả tại quầy — Lễ tân chuyển sang Kỹ thuật viên kiểm tra tình trạng xe',
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success('Đã chuyển xe sang Kỹ thuật viên kiểm tra! Vui lòng chờ KTV nghiệm thu trước khi hoàn tất.');
+      queryClient.invalidateQueries({ queryKey: ['contracts'] });
+      queryClient.invalidateQueries({ queryKey: ['contracts-today'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings-schedule'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setShowReturnModal((prev: any) => {
+        if (!prev) return prev;
+        const nextBooking =
+          prev.booking && typeof prev.booking === 'object'
+            ? { ...prev.booking, returnStatus: 'customer_returned' }
+            : prev.booking;
+        return { ...prev, booking: nextBooking, _localReturnStatus: 'customer_returned' };
+      });
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Không thể chuyển xe sang Kỹ thuật viên kiểm tra.');
+    },
+  });
+
   const startDrawingContract = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     const canvas = contractCanvasRef.current;
     if (!canvas) return;
@@ -558,11 +590,44 @@ export default function ContractsDashboardPage() {
   const handleReturnSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!showReturnModal) return;
+    const linkedBookingId =
+      typeof showReturnModal.booking === 'object' ? showReturnModal.booking?._id : showReturnModal.booking;
+    const rStatus =
+      showReturnModal._localReturnStatus ||
+      (typeof showReturnModal.booking === 'object' ? showReturnModal.booking?.returnStatus : undefined) ||
+      'not_returned';
+    const rep = showReturnModal.repairSummary;
+    if (linkedBookingId && rStatus !== 'inspected') {
+      toast.error('Vui lòng chuyển xe sang Kỹ thuật viên kiểm tra xong trước khi hoàn tất trả xe!');
+      return;
+    }
+    if (rep && ['waiting_quote', 'waiting_approval'].includes(rep.status)) {
+      toast.error('Đang chờ khách hàng xác nhận báo giá thay thế phụ tùng trên Portal!');
+      return;
+    }
+    const dueAmount = Math.max(0, Number(returnFinalPayment) || 0);
+    if (dueAmount > 0) {
+      if (returnPayMethod === 'cash' && !returnCashConfirmed) {
+        toast.error(`Vui lòng tích xác nhận đã thu đủ ${formatMoney(dueAmount)} đ tiền mặt từ khách!`);
+        return;
+      }
+      if (returnPayMethod === 'qr' && !returnQrPaidSession) {
+        toast.error(`Khách chưa hoàn tất chuyển khoản VietQR ${formatMoney(dueAmount)} đ!`);
+        return;
+      }
+    }
+    const approvedRepairFee =
+      rep && ['customer_approved', 'in_progress', 'waiting_acceptance', 'completed'].includes(rep.status)
+        ? Number(rep.actualCost ?? rep.totalEstimatedCost ?? 0)
+        : 0;
     returnMutation.mutate({
       id: showReturnModal._id,
       data: {
         actualReturnDate: returnActualDate,
-        finalPaymentAmount: returnFinalPayment,
+        finalPaymentAmount: dueAmount,
+        damageFee: approvedRepairFee,
+        paymentMethod: returnPayMethod,
+        qrSessionId: returnQrPaidSession?._id,
         returnNote: returnNote
       }
     });
@@ -1076,28 +1141,53 @@ export default function ContractsDashboardPage() {
                           )}
 
                           {/* Trả xe (nếu chưa hoàn thành) */}
-                          {c.status === 'active' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowReturnModal(c);
-                                setReturnActualDate(new Date().toISOString().slice(0, 16));
-                                setReturnFinalPayment(remainingDebt);
-                              }}
-                              style={{
-                                padding: '5px 9px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                background: '#2563eb',
-                                color: '#ffffff',
-                                cursor: 'pointer',
-                                fontWeight: 700,
-                                fontSize: '11.5px',
-                              }}
-                            >
-                              Trả xe
-                            </button>
-                          )}
+                          {c.status === 'active' && (() => {
+                            const rStatus = (typeof c.booking === 'object' ? c.booking?.returnStatus : undefined) || 'not_returned';
+                            const rep = c.repairSummary;
+                            const isWaitingTech = rStatus === 'customer_returned' || rStatus === 'tech_accepted';
+                            const isWaitingCustApprove = rStatus === 'inspected' && rep && ['waiting_quote', 'waiting_approval'].includes(rep.status);
+                            const isReadyToSettle = rStatus === 'inspected' && !isWaitingCustApprove;
+                            const isRepairApproved = rep && ['customer_approved', 'in_progress', 'waiting_acceptance', 'completed'].includes(rep.status);
+                            const approvedRepairFee = isRepairApproved ? Number(rep.actualCost ?? rep.totalEstimatedCost ?? 0) : 0;
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowReturnModal(c);
+                                  setReturnActualDate(new Date().toISOString().slice(0, 16));
+                                  setReturnFinalPayment(remainingDebt + approvedRepairFee);
+                                  setReturnPayMethod('cash');
+                                  setReturnCashConfirmed(false);
+                                  setReturnQrPaidSession(null);
+                                }}
+                                style={{
+                                  padding: '5px 9px',
+                                  borderRadius: '6px',
+                                  border: 'none',
+                                  background: isWaitingTech
+                                    ? '#d97706'
+                                    : isWaitingCustApprove
+                                    ? '#ea580c'
+                                    : isReadyToSettle
+                                    ? '#059669'
+                                    : '#2563eb',
+                                  color: '#ffffff',
+                                  cursor: 'pointer',
+                                  fontWeight: 700,
+                                  fontSize: '11.5px',
+                                }}
+                              >
+                                {isWaitingTech
+                                  ? 'Chờ KTV kiểm tra'
+                                  : isWaitingCustApprove
+                                  ? 'Chờ khách duyệt thay thế'
+                                  : isReadyToSettle
+                                  ? 'Quyết toán & Trả xe'
+                                  : 'Trả xe'}
+                              </button>
+                            );
+                          })()}
 
                           {/* Sửa (chỉ cho hợp đồng chưa kết thúc) */}
                           {c.status !== 'completed' && (
@@ -1539,10 +1629,13 @@ export default function ContractsDashboardPage() {
             onClick={e => e.stopPropagation()}
             style={{
               background: '#ffffff',
-              borderRadius: '8px',
-              maxWidth: '520px',
+              borderRadius: '10px',
+              maxWidth: '540px',
               width: '100%',
+              maxHeight: '92vh',
+              overflowY: 'auto',
               padding: '24px',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
@@ -1555,11 +1648,125 @@ export default function ContractsDashboardPage() {
             </div>
 
             <form onSubmit={handleReturnSubmit}>
-              <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '6px', marginBottom: '16px', fontSize: '13px' }}>
+              <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '14px', fontSize: '13px' }}>
                 <div style={{ marginBottom: '4px' }}>Xe: <strong>{showReturnModal.vehicleInfo?.name} ({showReturnModal.vehicleInfo?.licensePlate})</strong></div>
                 <div style={{ marginBottom: '4px' }}>Khách hàng: <strong>{showReturnModal.customerInfo?.fullName}</strong></div>
-                <div>Tổng tiền hợp đồng: <strong>{formatMoney(showReturnModal.totalPayable)} đ</strong></div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed #cbd5e1' }}>
+                  <div>Tổng tiền HĐ: <strong>{formatMoney(showReturnModal.totalPayable || showReturnModal.totalRentalFee)} đ</strong></div>
+                  <div>Đã cọc / Đã thu: <strong style={{ color: '#059669' }}>{formatMoney((showReturnModal.depositAmount || 0) + (showReturnModal.paidAmount || 0))} đ</strong></div>
+                </div>
               </div>
+
+              {/* KIỂM TRA KỸ THUẬT & BÁO GIÁ THAY THẾ PHỤ TÙNG */}
+              {(() => {
+                const linkedBookingId =
+                  typeof showReturnModal.booking === 'object' ? showReturnModal.booking?._id : showReturnModal.booking;
+                if (!linkedBookingId) return null;
+                const rStatus =
+                  showReturnModal._localReturnStatus ||
+                  (typeof showReturnModal.booking === 'object' ? showReturnModal.booking?.returnStatus : undefined) ||
+                  'not_returned';
+                const rep = showReturnModal.repairSummary;
+                const isWaitingTech = rStatus === 'customer_returned' || rStatus === 'tech_accepted';
+                const isWaitingCustApprove = rStatus === 'inspected' && rep && ['waiting_quote', 'waiting_approval'].includes(rep.status);
+                const isRepairApproved = rep && ['customer_approved', 'in_progress', 'waiting_acceptance', 'completed'].includes(rep.status);
+
+                if (rStatus === 'not_returned') {
+                  return (
+                    <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#92400e', marginBottom: '4px' }}>
+                        Bước 1: Chuyển xe sang Kỹ thuật viên kiểm tra trước khi hoàn tất
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#78350f', marginBottom: '10px', lineHeight: 1.5 }}>
+                        Xe chưa được KTV kiểm tra 8 hạng mục. Vui lòng chuyển sang KTV kiểm định trước — nếu có hư hỏng cần thay thế phụ tùng, khách sẽ xác nhận trên Portal và hệ thống tự cộng tiền vào đây.
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sendToInspectionMutation.isPending}
+                        onClick={() => sendToInspectionMutation.mutate(linkedBookingId)}
+                        style={{
+                          padding: '8px 14px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: '#d97706',
+                          color: '#ffffff',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {sendToInspectionMutation.isPending ? 'Đang chuyển KTV...' : '🔧 Chuyển sang Kỹ thuật viên kiểm tra ngay'}
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (isWaitingTech) {
+                  return (
+                    <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#b45309', marginBottom: '4px' }}>
+                        ⏳ Đang chờ Kỹ thuật viên kiểm tra xe...
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#78350f', lineHeight: 1.5 }}>
+                        {rStatus === 'tech_accepted'
+                          ? 'KTV đã tiếp nhận xe và đang kiểm tra 8 hạng mục. Vui lòng đợi KTV hoàn tất mới bấm Hoàn tất trả xe.'
+                          : 'Đã gửi sang màn hình Kỹ thuật viên (/technician). Vui lòng đợi KTV tiếp nhận và kiểm tra xong.'}
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (isWaitingCustApprove) {
+                  return (
+                    <div style={{ background: '#fff7ed', border: '1px solid #fdba74', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#9a3412', marginBottom: '4px' }}>
+                        ⚠️ Phát hiện hư hỏng — Đang chờ khách xác nhận thay thế phụ tùng
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#7c2d12', lineHeight: 1.5 }}>
+                        Phiếu <strong>{rep.code}</strong> ({rep.proposedSolution}) • Dự kiến:{' '}
+                        <strong>{formatMoney(rep.totalEstimatedCost)} đ</strong>. Đang chờ khách bấm <strong>Đồng ý sửa chữa</strong> trên Portal.
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (isRepairApproved) {
+                  const approvedFee = Number(rep.actualCost ?? rep.totalEstimatedCost ?? 0);
+                  return (
+                    <div style={{ background: '#eff6ff', border: '1px solid #93c5fd', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#1d4ed8', marginBottom: '6px' }}>
+                        ✅ Khách đã xác nhận thay thế phụ tùng ({rep.code}) — Đã cộng +{formatMoney(approvedFee)} đ
+                      </div>
+                      {Array.isArray(rep.parts) && rep.parts.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {rep.parts.map((p: any, idx: number) => (
+                            <span
+                              key={idx}
+                              style={{
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                background: '#ffffff',
+                                border: '1px solid #bfdbfe',
+                                color: '#1e3a8a',
+                                padding: '3px 8px',
+                                borderRadius: '999px',
+                              }}
+                            >
+                              {p.partName || p.name} ×{p.quantity || 1} ({formatMoney(p.totalPrice || p.unitPrice)} đ)
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '10px 14px', marginBottom: '14px', fontSize: '12.5px', color: '#065f46', fontWeight: 700 }}>
+                    ✅ Kỹ thuật viên đã kiểm tra xe đạt yêu cầu. Lễ tân có thể thu tiền và hoàn tất trả xe.
+                  </div>
+                );
+              })()}
 
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
@@ -1570,7 +1777,7 @@ export default function ContractsDashboardPage() {
                   value={returnActualDate}
                   onChange={e => setReturnActualDate(e.target.value)}
                   required
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                 />
               </div>
 
@@ -1580,11 +1787,98 @@ export default function ContractsDashboardPage() {
                 </label>
                 <input
                   type="number"
+                  min={0}
                   value={returnFinalPayment}
-                  onChange={e => setReturnFinalPayment(Number(e.target.value))}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                  onChange={e => {
+                    setReturnFinalPayment(Math.max(0, Number(e.target.value) || 0));
+                    setReturnCashConfirmed(false);
+                    setReturnQrPaidSession(null);
+                  }}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13.5px', fontWeight: 700, color: returnFinalPayment > 0 ? '#dc2626' : '#059669', boxSizing: 'border-box' }}
                 />
               </div>
+
+              {/* PHẦN THANH TOÁN THU TIỀN (TIỀN MẶT HOẶC VIETQR) */}
+              {returnFinalPayment > 0 ? (
+                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '12px 14px', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#991b1b' }}>
+                      Thanh toán thu tiền khách còn nợ:
+                    </span>
+                    <strong style={{ fontSize: '15px', color: '#dc2626' }}>
+                      {formatMoney(returnFinalPayment)} đ
+                    </strong>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setReturnPayMethod('cash')}
+                      style={{
+                        flex: 1,
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        border: returnPayMethod === 'cash' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                        background: returnPayMethod === 'cash' ? '#eff6ff' : '#ffffff',
+                        color: returnPayMethod === 'cash' ? '#1d4ed8' : '#334155',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      💵 Thu tiền mặt tại quầy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReturnPayMethod('qr')}
+                      style={{
+                        flex: 1,
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        border: returnPayMethod === 'qr' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                        background: returnPayMethod === 'qr' ? '#ecfdf5' : '#ffffff',
+                        color: returnPayMethod === 'qr' ? '#047857' : '#334155',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      📱 Quét mã VietQR
+                    </button>
+                  </div>
+
+                  {returnPayMethod === 'cash' ? (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700, color: '#991b1b', cursor: 'pointer', padding: '8px 10px', background: '#ffffff', borderRadius: '6px', border: '1px solid #fecaca' }}>
+                      <input
+                        type="checkbox"
+                        checked={returnCashConfirmed}
+                        onChange={(e) => setReturnCashConfirmed(e.target.checked)}
+                      />
+                      <span>Xác nhận đã thu đủ {formatMoney(returnFinalPayment)} đ tiền mặt từ khách</span>
+                    </label>
+                  ) : (
+                    <div style={{ background: '#ffffff', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '10px' }}>
+                      <VietQrPaymentBox
+                        bookingId={typeof showReturnModal.booking === 'object' ? showReturnModal.booking?._id : showReturnModal.booking}
+                        bookingCode={showReturnModal.contractCode}
+                        amount={returnFinalPayment}
+                        type="rental_fee"
+                        accentColor="#059669"
+                        qrSize={200}
+                        confirmLabel={`Xác nhận đã nhận ${formatMoney(returnFinalPayment)} đ`}
+                        onConfirmPayment={async (session) => {
+                          setReturnQrPaidSession(session);
+                          toast.success(`Đã nhận đủ ${formatMoney(returnFinalPayment)} đ qua VietQR!`);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '10px 12px', marginBottom: '16px', fontSize: '12.5px', fontWeight: 700, color: '#065f46' }}>
+                  ✅ Khách đã thanh toán đủ hợp đồng (0 đ công nợ).
+                </div>
+              )}
 
               <div style={{ marginBottom: '20px' }}>
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
@@ -1595,7 +1889,7 @@ export default function ContractsDashboardPage() {
                   value={returnNote}
                   onChange={e => setReturnNote(e.target.value)}
                   placeholder="Xe nguyên vẹn, đã hoàn trả lại giấy tờ và cọc..."
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                 />
               </div>
 
@@ -1607,13 +1901,45 @@ export default function ContractsDashboardPage() {
                 >
                   Đóng
                 </button>
-                <button
-                  type="submit"
-                  disabled={returnMutation.isPending}
-                  style={{ padding: '9px 22px', background: '#059669', color: '#ffffff', border: 'none', borderRadius: '6px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  {returnMutation.isPending ? 'Đang xử lý...' : 'Hoàn tất trả xe'}
-                </button>
+                {(() => {
+                  const linkedBookingId =
+                    typeof showReturnModal.booking === 'object' ? showReturnModal.booking?._id : showReturnModal.booking;
+                  const rStatus =
+                    showReturnModal._localReturnStatus ||
+                    (typeof showReturnModal.booking === 'object' ? showReturnModal.booking?.returnStatus : undefined) ||
+                    'not_returned';
+                  const rep = showReturnModal.repairSummary;
+                  const needKtvFirst = Boolean(linkedBookingId && rStatus !== 'inspected');
+                  const waitingCustRepair = Boolean(rep && ['waiting_quote', 'waiting_approval'].includes(rep.status));
+                  const paymentBlocked =
+                    (returnFinalPayment > 0 && returnPayMethod === 'cash' && !returnCashConfirmed) ||
+                    (returnFinalPayment > 0 && returnPayMethod === 'qr' && !returnQrPaidSession);
+                  const isDisabled = returnMutation.isPending || needKtvFirst || waitingCustRepair || paymentBlocked;
+
+                  return (
+                    <button
+                      type="submit"
+                      disabled={isDisabled}
+                      style={{
+                        padding: '9px 22px',
+                        background: isDisabled ? '#94a3b8' : '#059669',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '6px',
+                        fontWeight: 700,
+                        cursor: isDisabled ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {returnMutation.isPending
+                        ? 'Đang xử lý...'
+                        : needKtvFirst
+                        ? 'Chờ KTV kiểm tra xe xong...'
+                        : waitingCustRepair
+                        ? 'Chờ khách xác nhận thay thế...'
+                        : 'Xác nhận thu tiền & Hoàn tất trả xe'}
+                    </button>
+                  );
+                })()}
               </div>
             </form>
           </div>

@@ -8,27 +8,42 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' }
 });
 
+export const getTabToken = (key: 'accessToken' | 'refreshToken'): string | null => {
+  if (typeof window === 'undefined') return null;
+  return sessionStorage.getItem(key);
+};
+
+export const setTabToken = (key: 'accessToken' | 'refreshToken', value: string): void => {
+  if (typeof window === 'undefined') return;
+  sessionStorage.setItem(key, value);
+};
+
+export const removeTabToken = (key: 'accessToken' | 'refreshToken'): void => {
+  if (typeof window === 'undefined') return;
+  sessionStorage.removeItem(key);
+};
+
 let refreshPromise: Promise<string> | null = null;
 
 const getFreshAccessToken = async (): Promise<string> => {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
-    const refreshToken = localStorage.getItem('refreshToken');
+    const refreshToken = getTabToken('refreshToken');
     if (!refreshToken) throw new Error('No refresh token');
     const response = await axios.post(`${API_URL}/auth/refresh`, { refreshToken });
     const { accessToken, refreshToken: newRefreshToken } = response.data.data;
-    localStorage.setItem('accessToken', accessToken);
-    localStorage.setItem('refreshToken', newRefreshToken);
+    setTabToken('accessToken', accessToken);
+    setTabToken('refreshToken', newRefreshToken);
     return accessToken;
   })().finally(() => { refreshPromise = null; });
   return refreshPromise;
 };
 
-// Request interceptor - attach token
+// Request interceptor - attach per-tab token
 api.interceptors.request.use(
   (config) => {
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('accessToken');
+      const token = getTabToken('accessToken');
       if (token) config.headers.Authorization = `Bearer ${token}`;
     }
     if (typeof FormData !== 'undefined' && config.data instanceof FormData) {

@@ -1,7 +1,7 @@
 'use client';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import api from '@/lib/api';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import api, { getTabToken, removeTabToken, setTabToken } from '@/lib/api';
 
 export interface User {
   _id: string;
@@ -62,8 +62,8 @@ export const useAuthStore = create<AuthState>()(
         try {
           const res = await api.post('/auth/login', { email, password });
           const { user, accessToken, refreshToken } = res.data.data;
-          localStorage.setItem('accessToken', accessToken);
-          localStorage.setItem('refreshToken', refreshToken);
+          setTabToken('accessToken', accessToken);
+          setTabToken('refreshToken', refreshToken);
           set({ user, accessToken, refreshToken, isAuthenticated: true, isLoading: false });
         } catch (error: any) {
           set({ isLoading: false });
@@ -76,8 +76,8 @@ export const useAuthStore = create<AuthState>()(
         try {
           const res = await api.post('/auth/register', data);
           const { user, accessToken, refreshToken } = res.data.data;
-          localStorage.setItem('accessToken', accessToken);
-          localStorage.setItem('refreshToken', refreshToken);
+          setTabToken('accessToken', accessToken);
+          setTabToken('refreshToken', refreshToken);
           set({ user, accessToken, refreshToken, isAuthenticated: true, isLoading: false });
         } catch (error: any) {
           set({ isLoading: false });
@@ -87,8 +87,8 @@ export const useAuthStore = create<AuthState>()(
 
       logout: async () => {
         try { await api.post('/auth/logout'); } catch {}
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem('refreshToken');
+        removeTabToken('accessToken');
+        removeTabToken('refreshToken');
         set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false });
       },
 
@@ -96,18 +96,22 @@ export const useAuthStore = create<AuthState>()(
 
       initialize: async () => {
         set({ isLoading: true });
-        const token = localStorage.getItem('accessToken');
+        const token = getTabToken('accessToken');
         if (!token) { set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false, isLoading: false }); return; }
         try {
           const res = await api.get('/auth/me');
-          set({ user: res.data.data, isAuthenticated: true, accessToken: localStorage.getItem('accessToken'), refreshToken: localStorage.getItem('refreshToken'), isLoading: false });
+          set({ user: res.data.data, isAuthenticated: true, accessToken: getTabToken('accessToken'), refreshToken: getTabToken('refreshToken'), isLoading: false });
         } catch {
-          localStorage.removeItem('accessToken');
-          localStorage.removeItem('refreshToken');
+          removeTabToken('accessToken');
+          removeTabToken('refreshToken');
           set({ user: null, isAuthenticated: false, isLoading: false });
         }
       }
     }),
-    { name: 'auth-storage', partialize: (state) => ({ user: state.user, accessToken: state.accessToken, refreshToken: state.refreshToken, isAuthenticated: state.isAuthenticated }) }
+    {
+      name: 'auth-storage',
+      storage: createJSONStorage(() => sessionStorage),
+      partialize: (state) => ({ user: state.user, accessToken: state.accessToken, refreshToken: state.refreshToken, isAuthenticated: state.isAuthenticated })
+    }
   )
 );

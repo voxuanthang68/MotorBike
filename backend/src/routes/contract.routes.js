@@ -7,6 +7,8 @@ const Booking = require('../models/Booking');
 const Vehicle = require('../models/Vehicle');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
+const RepairOrder = require('../models/RepairOrder');
+const ReturnInspection = require('../models/ReturnInspection');
 const { protect, authorize } = require('../middleware/auth');
 
 // Strict JWT auth middleware for all contract endpoints
@@ -109,7 +111,52 @@ router.get('/', checkAuthOrAdmin, async (req, res) => {
 
     const now = new Date();
 
-    // Map contracts with calculated debt and overdue status
+    // Load linked RepairOrder & ReturnInspection for contracts with bookings
+    const linkedBookingIds = contracts
+      .map(c => (c.booking && typeof c.booking === 'object' ? c.booking._id : c.booking))
+      .filter(id => id && mongoose.Types.ObjectId.isValid(id));
+
+    const [linkedRepairs, linkedInspections] = linkedBookingIds.length
+      ? await Promise.all([
+          RepairOrder.find({ booking: { $in: linkedBookingIds } }).sort({ createdAt: -1 }).lean(),
+          ReturnInspection.find({ booking: { $in: linkedBookingIds } }).sort({ createdAt: -1 }).lean(),
+        ])
+      : [[], []];
+
+    const repairByBooking = new Map();
+    for (const r of linkedRepairs) {
+      const bid = String(r.booking);
+      if (!repairByBooking.has(bid)) {
+        repairByBooking.set(bid, {
+          id: String(r._id),
+          code: r.code,
+          status: r.status,
+          proposedSolution: r.proposedSolution || '',
+          parts: Array.isArray(r.parts) ? r.parts : [],
+          totalPartsPrice: Number(r.totalPartsPrice || 0),
+          totalLaborFee: Number(r.totalLaborFee || 0),
+          totalEstimatedCost: Number(r.totalEstimatedCost || 0),
+          actualCost: r.actualCost !== undefined ? Number(r.actualCost) : undefined,
+        });
+      }
+    }
+
+    const inspectionByBooking = new Map();
+    for (const ins of linkedInspections) {
+      const bid = String(ins.booking);
+      if (!inspectionByBooking.has(bid)) {
+        inspectionByBooking.set(bid, {
+          id: String(ins._id),
+          code: ins.code,
+          status: ins.status,
+          returnOdometer: ins.returnOdometer,
+          overallNote: ins.overallNote || '',
+          updatedAt: ins.updatedAt,
+        });
+      }
+    }
+
+    // Map contracts with calculated debt, overdue status, and KTV inspection/repair summaries
     let mapped = contracts.map(c => {
       const doc = c.toObject();
       const total = Number(doc.totalPayable || doc.totalRentalFee || 0);
@@ -118,12 +165,15 @@ router.get('/', checkAuthOrAdmin, async (req, res) => {
       const remainingDebt = Math.max(0, total - (deposit + paid));
       const contractEndDate = new Date(doc.endDate);
       const overdue = (doc.status === 'active' || doc.status === 'pending_signature') && contractEndDate < now;
+      const bid = doc.booking && typeof doc.booking === 'object' ? String(doc.booking._id) : (doc.booking ? String(doc.booking) : '');
 
       return {
         ...doc,
         remainingDebt,
         isOverdue: overdue,
-        statusDisplay: overdue && doc.status === 'active' ? 'overdue' : doc.status
+        statusDisplay: overdue && doc.status === 'active' ? 'overdue' : doc.status,
+        repairSummary: bid ? (repairByBooking.get(bid) || null) : null,
+        inspectionSummary: bid ? (inspectionByBooking.get(bid) || null) : null,
       };
     });
 

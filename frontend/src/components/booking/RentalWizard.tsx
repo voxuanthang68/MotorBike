@@ -229,7 +229,7 @@ export default function RentalWizard({ bike, onClose: closeWizard, onCompleted }
         startDate,
         endDate,
       });
-      if (typeof window !== 'undefined' && !localStorage.getItem('accessToken')) {
+      if (typeof window !== 'undefined' && !sessionStorage.getItem('accessToken')) {
         toast.error('Vui lòng đăng nhập tài khoản khách hàng để tiếp tục đặt xe.');
         router.push('/login');
         return;

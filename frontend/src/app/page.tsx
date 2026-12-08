@@ -389,7 +389,7 @@ export default function HomePage() {
   }, []);
 
   const loadHomeNotifications = async () => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
+    const token = typeof window !== 'undefined' ? sessionStorage.getItem('accessToken') : null;
     if (!token) {
       setHomeNotifs([]);
       setHomeUnreadCount(0);
