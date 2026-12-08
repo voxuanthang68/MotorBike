@@ -319,6 +319,12 @@ router.put('/repairs/:id/customer-feedback', async (req, res) => {
     ];
     await repair.save();
 
+    // Sync approved repair/parts replacement fee to Booking so reception sees it immediately on Return Modal
+    if (approved && repair.booking && mongoose.Types.ObjectId.isValid(repair.booking)) {
+      const approvedFee = Number(repair.actualCost ?? repair.totalEstimatedCost ?? 0);
+      await Booking.findByIdAndUpdate(repair.booking, { damageFee: approvedFee });
+    }
+
     await notifyRoleUsers(['technician', 'admin'], {
       title: approved ? `Khách đã duyệt báo giá ${repair.code}` : `Khách từ chối phiếu ${repair.code}`,
       message: `${req.user.fullName} phản hồi phiếu ${repair.code} (${repair.licensePlate}): ${repair.customerFeedbackNote}`,
@@ -326,6 +332,17 @@ router.put('/repairs/:id/customer-feedback', async (req, res) => {
       link: '/technician',
       data: { repairId: repair._id }
     });
+
+    if (approved) {
+      const approvedFee = Number(repair.actualCost ?? repair.totalEstimatedCost ?? 0);
+      await notifyRoleUsers(['owner', 'admin', 'receptionist'], {
+        title: `Khách đồng ý thay thế phụ tùng ${repair.code} (${repair.licensePlate})`,
+        message: `Đã tự động cộng +${approvedFee.toLocaleString('vi-VN')} đ phí thay thế phụ tùng vào bảng trả xe ở lễ tân. Mời lễ tân thu tiền và hoàn tất trả xe.`,
+        type: 'payment',
+        link: '/dashboard/bookings',
+        data: { repairId: repair._id, bookingId: repair.booking, approvedFee }
+      });
+    }
 
     res.json({ success: true, message: 'Đã ghi nhận phản hồi báo giá.', data: mapRepair(repair) });
   } catch (error) {
@@ -705,6 +722,13 @@ router.put('/inspections/:id', async (req, res) => {
       await Vehicle.findByIdAndUpdate(doc.vehicle, {
         status: 'available',
         odometer: doc.returnOdometer
+      });
+      await notifyRoleUsers(['owner', 'admin', 'receptionist'], {
+        title: `KTV đã kiểm tra đạt xe ${doc.licensePlate}`,
+        message: `Xe ${doc.vehicleName} (Đơn ${doc.bookingCode || ''}) không có hư hỏng. Lễ tân có thể quyết toán và hoàn tất trả xe ngay.`,
+        type: 'booking',
+        link: '/dashboard/bookings',
+        data: { bookingId: doc.booking, inspectionId: doc._id }
       });
     } else if (doc.status === 'damaged') {
       await Booking.findByIdAndUpdate(doc.booking, {

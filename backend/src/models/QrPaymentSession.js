@@ -22,6 +22,10 @@ const qrPaymentSessionSchema = new mongoose.Schema({
   ttlSeconds: { type: Number, default: 30 },
   expiresAt: { type: Date, required: true },
   paidAt: { type: Date },
+  reconciledVia: { type: String, enum: ['manual', 'webhook'], default: 'manual' },
+  bankTransactionId: { type: String, default: '' },
+  bankGateway: { type: String, default: '' },
+  bankWebhookPayload: { type: mongoose.Schema.Types.Mixed },
   payment: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment' },
 }, { timestamps: true });
 

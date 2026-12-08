@@ -6,6 +6,7 @@ const Contract = require('../models/Contract');
 const Booking = require('../models/Booking');
 const Vehicle = require('../models/Vehicle');
 const User = require('../models/User');
+const Notification = require('../models/Notification');
 const { protect, authorize } = require('../middleware/auth');
 
 // Strict JWT auth middleware for all contract endpoints
@@ -695,6 +696,199 @@ router.put('/:id/sign', checkAuthOrAdmin, async (req, res) => {
 
     await contract.save();
     res.json({ success: true, message: 'Ký hợp đồng thành công.', data: contract });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @PUT /api/contracts/:id/extend - Staff approves, rejects, or directly extends a rental contract
+router.put('/:id/extend', checkAuthOrAdmin, async (req, res) => {
+  try {
+    if (req.user?.role === 'customer') {
+      return res.status(403).json({ success: false, message: 'Chỉ nhân viên mới có quyền duyệt hoặc thực hiện gia hạn hợp đồng.' });
+    }
+
+    const { action = 'direct', extraDays, newEndDate, customExtraFee, note, rejectReason } = req.body || {};
+    const contract = await findContract(req.params.id);
+    if (!contract) return res.status(404).json({ success: false, message: 'Không tìm thấy hợp đồng.' });
+
+    const booking = contract.booking && mongoose.Types.ObjectId.isValid(contract.booking)
+      ? await Booking.findById(contract.booking)
+      : null;
+
+    // 1. REJECT pending customer request
+    if (action === 'reject') {
+      const pending = contract.pendingExtension?.requestedEndDate
+        ? contract.pendingExtension
+        : booking?.pendingExtension;
+
+      if (!pending || !pending.requestedEndDate) {
+        return res.status(400).json({ success: false, message: 'Không có yêu cầu gia hạn nào đang chờ duyệt.' });
+      }
+
+      const reason = String(rejectReason || note || 'Xe đã có lịch đặt khác trong thời gian yêu cầu').trim();
+      const historyEntry = {
+        previousEndDate: contract.endDate,
+        newEndDate: pending.requestedEndDate,
+        extraDays: pending.extraDays || 0,
+        extraFee: pending.extraFee || 0,
+        note: `Từ chối: ${reason}`,
+        status: 'rejected',
+        approvedBy: req.user._id,
+        approvedAt: new Date(),
+      };
+
+      contract.extensions = [...(contract.extensions || []), historyEntry];
+      contract.pendingExtension = undefined;
+      await contract.save();
+
+      if (booking) {
+        booking.extensions = [...(booking.extensions || []), historyEntry];
+        booking.pendingExtension = undefined;
+        await booking.save();
+      }
+
+      const customerId = contract.customer?._id || contract.customer || booking?.customer;
+      if (customerId && mongoose.Types.ObjectId.isValid(customerId)) {
+        try {
+          await Notification.create({
+            recipient: customerId,
+            title: `Yêu cầu gia hạn ${contract.contractCode || ''} chưa được duyệt`,
+            message: `Lý do: ${reason}. Vui lòng liên hệ cửa hàng nếu cần hỗ trợ đổi xe.`,
+            type: 'booking',
+            link: '/portal',
+            data: { contractId: contract._id, bookingId: booking?._id },
+          });
+        } catch {}
+      }
+
+      return res.json({ success: true, message: 'Đã từ chối yêu cầu gia hạn.', data: contract });
+    }
+
+    // 2. APPROVE pending request OR DIRECT extension by staff
+    if (!['active', 'confirmed'].includes(contract.status)) {
+      return res.status(400).json({ success: false, message: 'Chỉ có thể gia hạn hợp đồng đang thuê hoặc đã xác nhận.' });
+    }
+
+    const currentEnd = new Date(contract.endDate);
+    let targetEnd = null;
+    let computedDays = 0;
+    let computedFee = 0;
+    let extNote = String(note || '').trim();
+
+    if (action === 'approve') {
+      const pending = contract.pendingExtension?.requestedEndDate
+        ? contract.pendingExtension
+        : booking?.pendingExtension;
+      if (!pending || !pending.requestedEndDate) {
+        return res.status(400).json({ success: false, message: 'Không có yêu cầu gia hạn nào đang chờ duyệt.' });
+      }
+      targetEnd = new Date(pending.requestedEndDate);
+      computedDays = Number(pending.extraDays) || Math.max(1, Math.ceil((targetEnd.getTime() - currentEnd.getTime()) / 86400000));
+      computedFee = customExtraFee !== undefined && customExtraFee !== ''
+        ? Math.max(0, Number(customExtraFee))
+        : Number(pending.extraFee || 0);
+      extNote = extNote || pending.note || `Duyệt gia hạn thêm ${computedDays} ngày`;
+    } else {
+      if (extraDays !== undefined && Number(extraDays) > 0) {
+        computedDays = Math.min(60, Math.max(1, Math.round(Number(extraDays))));
+        targetEnd = new Date(currentEnd.getTime() + computedDays * 86400000);
+      } else if (newEndDate) {
+        targetEnd = new Date(newEndDate);
+        if (Number.isNaN(targetEnd.getTime()) || targetEnd <= currentEnd) {
+          return res.status(400).json({ success: false, message: 'Ngày trả mới phải sau ngày trả hiện tại.' });
+        }
+        computedDays = Math.max(1, Math.ceil((targetEnd.getTime() - currentEnd.getTime()) / 86400000));
+      } else {
+        return res.status(400).json({ success: false, message: 'Vui lòng nhập số ngày gia hạn hoặc ngày trả mới.' });
+      }
+
+      const vehicleDoc = contract.vehicle && mongoose.Types.ObjectId.isValid(contract.vehicle)
+        ? await Vehicle.findById(contract.vehicle).select('pricePerDay')
+        : null;
+      const dailyRate = Number(contract.pricePerDay || booking?.pricePerDay || vehicleDoc?.pricePerDay || 0);
+      computedFee = customExtraFee !== undefined && customExtraFee !== ''
+        ? Math.max(0, Number(customExtraFee))
+        : computedDays * dailyRate;
+      extNote = extNote || `Nhân viên gia hạn trực tiếp thêm ${computedDays} ngày`;
+    }
+
+    // Re-check vehicle schedule conflict
+    const vehicleId = contract.vehicle?._id || contract.vehicle || booking?.vehicle;
+    if (vehicleId && mongoose.Types.ObjectId.isValid(vehicleId)) {
+      const conflictBooking = await Booking.findOne({
+        ...(booking ? { _id: { $ne: booking._id } } : {}),
+        vehicle: vehicleId,
+        status: { $in: ['pending', 'confirmed', 'active'] },
+        startDate: { $lt: targetEnd },
+        endDate: { $gt: currentEnd },
+      }).sort({ startDate: 1 });
+
+      if (conflictBooking) {
+        const conflictDateStr = new Date(conflictBooking.startDate).toLocaleDateString('vi-VN');
+        return res.status(409).json({
+          success: false,
+          message: `Xe đã có lịch đặt khác (${conflictBooking.bookingCode}) từ ngày ${conflictDateStr}. Không thể gia hạn đến ${targetEnd.toLocaleDateString('vi-VN')}.`,
+        });
+      }
+    }
+
+    const historyEntry = {
+      previousEndDate: currentEnd,
+      newEndDate: targetEnd,
+      extraDays: computedDays,
+      extraFee: computedFee,
+      note: extNote,
+      status: 'approved',
+      approvedBy: req.user._id,
+      approvedAt: new Date(),
+    };
+
+    // Update Contract
+    contract.endDate = targetEnd;
+    contract.rentalDays = Number(contract.rentalDays || 1) + computedDays;
+    contract.totalRentalFee = Number(contract.totalRentalFee || 0) + computedFee;
+    contract.totalPayable = Number(contract.totalPayable || contract.totalRentalFee || 0) + computedFee;
+    contract.extensions = [...(contract.extensions || []), historyEntry];
+    contract.pendingExtension = undefined;
+    await contract.save();
+
+    // Sync Booking
+    if (booking) {
+      booking.endDate = targetEnd;
+      if (booking.priceBeforeDiscount !== undefined) {
+        booking.priceBeforeDiscount = Number(booking.priceBeforeDiscount || 0) + computedFee;
+      } else {
+        booking.priceBeforeDiscount = Number(booking.totalPrice || booking.finalPrice || 0) + computedFee;
+      }
+      booking.extensions = [...(booking.extensions || []), historyEntry];
+      booking.pendingExtension = undefined;
+      if (booking.status === 'overdue' && targetEnd > new Date()) {
+        booking.status = 'active';
+      }
+      await booking.save();
+    }
+
+    // Notify customer
+    const customerId = contract.customer?._id || contract.customer || booking?.customer;
+    if (customerId && mongoose.Types.ObjectId.isValid(customerId)) {
+      try {
+        await Notification.create({
+          recipient: customerId,
+          title: `✅ Gia hạn thuê xe thành công (${contract.contractCode || ''})`,
+          message: `Hợp đồng đã được gia hạn thêm ${computedDays} ngày đến ${targetEnd.toLocaleDateString('vi-VN')}. Phí gia hạn: +${computedFee.toLocaleString('vi-VN')}đ (thanh toán khi trả xe hoặc chuyển khoản).`,
+          type: 'booking',
+          link: '/portal',
+          data: { contractId: contract._id, bookingId: booking?._id, extraDays: computedDays, extraFee: computedFee },
+        });
+      } catch {}
+    }
+
+    res.json({
+      success: true,
+      message: `Gia hạn hợp đồng thành công (+${computedDays} ngày, +${computedFee.toLocaleString('vi-VN')}đ).`,
+      data: contract,
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

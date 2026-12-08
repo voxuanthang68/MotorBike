@@ -18,6 +18,9 @@ export interface QrSessionData {
   ttlSeconds: number;
   expiresAt: string;
   serverTime?: string;
+  reconciledVia?: 'manual' | 'webhook';
+  bankTransactionId?: string;
+  bankGateway?: string;
 }
 
 interface VietQrPaymentBoxProps {
@@ -72,10 +75,17 @@ export default function VietQrPaymentBox({
   const [deadlineMs, setDeadlineMs] = useState<number | null>(null);
   const [useFallbackQr, setUseFallbackQr] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [simulatingWebhook, setSimulatingWebhook] = useState(false);
 
   const requestCounterRef = useRef(0);
   const expiredNotifiedRef = useRef(false);
+  const webhookConfirmedRef = useRef(false);
   const onSessionExpiredRef = useRef(onSessionExpired);
+  const onConfirmPaymentRef = useRef(onConfirmPayment);
+
+  useEffect(() => {
+    onConfirmPaymentRef.current = onConfirmPayment;
+  }, [onConfirmPayment]);
 
   useEffect(() => {
     onSessionExpiredRef.current = onSessionExpired;
@@ -89,6 +99,7 @@ export default function VietQrPaymentBox({
     setErrorMsg(null);
     setUseFallbackQr(false);
     expiredNotifiedRef.current = false;
+    webhookConfirmedRef.current = false;
 
     try {
       const res = await api.post('/payments/qr-session', {
@@ -163,6 +174,89 @@ export default function VietQrPaymentBox({
     const timer = setInterval(updateTimer, 200);
     return () => clearInterval(timer);
   }, [deadlineMs, sessionCode, sessionStatus]);
+
+  // Real-time Bank Webhook Polling (every 2 seconds while QR session is active)
+  const sessionId = session?._id;
+  useEffect(() => {
+    if (!sessionId || sessionStatus !== 'active') return;
+    let cancelled = false;
+
+    const pollStatus = async () => {
+      try {
+        const res = await api.get(`/payments/qr-session/${sessionId}`);
+        if (cancelled) return;
+        const data = res.data?.data;
+        if (data?.status === 'paid' && !webhookConfirmedRef.current) {
+          webhookConfirmedRef.current = true;
+          const updated: QrSessionData = {
+            ...(session as QrSessionData),
+            status: 'paid',
+            reconciledVia: data.reconciledVia || 'webhook',
+            bankTransactionId: data.bankTransactionId || '',
+            bankGateway: data.bankGateway || 'MBBank',
+          };
+          setSession(updated);
+          toast.success(
+            `Ngân hàng đã đối soát tự động${updated.bankTransactionId ? ` (${updated.bankTransactionId})` : ''}!`
+          );
+          if (onConfirmPaymentRef.current) {
+            setSubmitting(true);
+            try {
+              await onConfirmPaymentRef.current(updated);
+            } finally {
+              if (!cancelled) setSubmitting(false);
+            }
+          }
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    };
+
+    const interval = setInterval(pollStatus, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [sessionId, sessionStatus]);
+
+  const handleSimulateWebhook = async () => {
+    if (!session || isExpired || simulatingWebhook) return;
+    setSimulatingWebhook(true);
+    try {
+      await api.post(`/payments/qr-session/${session._id}/simulate-webhook`);
+      // Polling loop will pick it up within <=2s, or we can trigger immediately:
+      const res = await api.get(`/payments/qr-session/${session._id}`);
+      const data = res.data?.data;
+      if (data?.status === 'paid' && !webhookConfirmedRef.current) {
+        webhookConfirmedRef.current = true;
+        const updated: QrSessionData = {
+          ...session,
+          status: 'paid',
+          reconciledVia: data.reconciledVia || 'webhook',
+          bankTransactionId: data.bankTransactionId || '',
+          bankGateway: data.bankGateway || 'MBBank',
+        };
+        setSession(updated);
+        toast.success(
+          `Webhook ngân hàng đã xác nhận chuyển khoản (${updated.bankTransactionId})!`
+        );
+        if (onConfirmPaymentRef.current) {
+          setSubmitting(true);
+          try {
+            await onConfirmPaymentRef.current(updated);
+          } finally {
+            setSubmitting(false);
+          }
+        }
+      }
+    } catch (err: unknown) {
+      const apiErr = extractApiError(err);
+      toast.error(apiErr.message || 'Không thể kích hoạt Webhook ngân hàng.');
+    } finally {
+      setSimulatingWebhook(false);
+    }
+  };
 
   const ttlTotal = session?.ttlSeconds || 30;
   const isExpired = Boolean(
@@ -553,6 +647,46 @@ export default function VietQrPaymentBox({
                 ? 'Mã QR đã hết hạn (30s)'
                 : confirmLabel || `Tôi Đã Chuyển Khoản ${money(amount)}`}
           </button>
+
+          {!isExpired && session && session.status === 'active' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+                padding: '9px 12px',
+                borderRadius: 10,
+                background: '#f0fdf4',
+                border: '1px solid #bbf7d0',
+                fontSize: 12,
+                color: '#166534',
+              }}
+            >
+              <span style={{ fontWeight: 600 }}>
+                🔄 Tự động đối soát qua Webhook Ngân hàng (SePay/Casso) mỗi 2 giây
+              </span>
+              <button
+                type="button"
+                onClick={handleSimulateWebhook}
+                disabled={simulatingWebhook || submitting || confirmLoading}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 7,
+                  border: '1px solid #16a34a',
+                  background: '#ffffff',
+                  color: '#15803d',
+                  fontSize: 11.5,
+                  fontWeight: 800,
+                  cursor: simulatingWebhook ? 'wait' : 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {simulatingWebhook ? 'Đang đối soát...' : '⚡ Giả lập Webhook Ngân hàng'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

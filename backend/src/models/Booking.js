@@ -79,6 +79,25 @@ const bookingSchema = new mongoose.Schema({
   assignedTechnician: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   cancelReason: String,
   cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  // Rental extension (Gia hạn thuê xe)
+  pendingExtension: {
+    requestedEndDate: Date,
+    extraDays: Number,
+    extraFee: Number,
+    note: String,
+    requestedAt: Date,
+    requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  },
+  extensions: [{
+    previousEndDate: Date,
+    newEndDate: Date,
+    extraDays: Number,
+    extraFee: Number,
+    note: String,
+    status: { type: String, enum: ['approved', 'rejected'], default: 'approved' },
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: { type: Date, default: Date.now },
+  }],
 }, { timestamps: true });
 
 bookingSchema.pre('save', function() {

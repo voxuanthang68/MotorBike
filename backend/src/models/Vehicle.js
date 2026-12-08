@@ -42,6 +42,28 @@ const vehicleSchema = new mongoose.Schema({
   features: [String],
   qrCode: { type: String },
   location: { type: String, default: 'Kho chính' },
+  gps: {
+    lat: { type: Number, default: 16.0678 },
+    lng: { type: Number, default: 108.2208 },
+    speedKmh: { type: Number, default: 0 },
+    heading: { type: Number, default: 0 },
+    addressLabel: { type: String, default: '128 Bạch Đằng, Hải Châu, Đà Nẵng' },
+    zoneStatus: {
+      type: String,
+      enum: ['in_city', 'touring_zone', 'out_of_bounds'],
+      default: 'in_city'
+    },
+    distanceFromHqKm: { type: Number, default: 0 },
+    batteryLevel: { type: Number, default: 96 },
+    engineCutOff: { type: Boolean, default: false },
+    lastUpdated: { type: Date, default: Date.now },
+    trackHistory: [{
+      lat: Number,
+      lng: Number,
+      speedKmh: Number,
+      recordedAt: { type: Date, default: Date.now }
+    }]
+  },
   lastMaintenanceDate: Date,
   nextMaintenanceDate: Date,
   isActive: { type: Boolean, default: true },

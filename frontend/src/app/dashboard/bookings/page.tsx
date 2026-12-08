@@ -119,6 +119,8 @@ export default function VehicleBookingSchedulePage() {
   const [approveNote, setApproveNote] = useState('Đã kiểm tra CCCD/GPLX, xác nhận đã nhận cọc');
   const [isDepositConfirmed, setIsDepositConfirmed] = useState(true);
   const [isPaymentConfirmed, setIsPaymentConfirmed] = useState(true);
+  const [returnPaymentMethod, setReturnPaymentMethod] = useState<'cash' | 'qr'>('cash');
+  const [returnQrPaidSession, setReturnQrPaidSession] = useState<any | null>(null);
   const [bookingQrModal, setBookingQrModal] = useState<any | null>(null);
   const [bookingQrMode, setBookingQrMode] = useState<'full' | 'deposit'>('full');
 
@@ -583,6 +585,7 @@ export default function VehicleBookingSchedulePage() {
         pricePerDay: booking.pricePerDay || booking.vehicle?.pricePerDay || 0,
         totalRentalFee: booking.finalPrice || booking.totalPrice || 0,
         depositAmount: booking.deposit || 0,
+        accessories: Array.isArray(booking.accessories) ? booking.accessories : [],
         totalPayable: booking.finalPrice || booking.totalPrice || 0,
         paidAmount: 0,
         termsAndConditions: buildStandardContractTerms(mapContractToStandardData({}, booking)),
@@ -679,6 +682,29 @@ export default function VehicleBookingSchedulePage() {
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Lỗi khi trả xe');
     }
+  });
+
+  // 5b. CHUYỂN XE SANG KỸ THUẬT VIÊN KIỂM TRA TRƯỚC KHI QUYẾT TOÁN TRẢ XE
+  const sendToInspectionMutation = useMutation({
+    mutationFn: async ({ bookingId, odometer }: { bookingId: string; odometer?: number }) => {
+      const res = await api.put(`/bookings/${bookingId}/customer-return`, {
+        note: 'Khách đã mang xe đến trả tại quầy — Lễ tân chuyển sang Kỹ thuật viên kiểm tra tình trạng xe',
+        checkOutOdometer: odometer || undefined,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success('Đã chuyển xe sang bộ phận Kỹ thuật kiểm tra! Vui lòng chờ KTV nghiệm thu trước khi quyết toán.');
+      queryClient.invalidateQueries({ queryKey: ['bookings-schedule'] });
+      queryClient.invalidateQueries({ queryKey: ['contracts-schedule'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings-today'] });
+      queryClient.invalidateQueries({ queryKey: ['vehicles-schedule'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setReturnModal((prev: any) => (prev ? { ...prev, returnStatus: 'customer_returned' } : prev));
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Không thể chuyển xe sang kỹ thuật viên kiểm tra');
+    },
   });
 
   // ================= CANVAS DRAWING HELPERS =================
@@ -844,6 +870,7 @@ export default function VehicleBookingSchedulePage() {
         pricePerDay: booking.pricePerDay || booking.vehicle?.pricePerDay || 0,
         totalRentalFee: booking.finalPrice || booking.totalPrice || 0,
         depositAmount: booking.deposit || 0,
+        accessories: Array.isArray(booking.accessories) ? booking.accessories : [],
         totalPayable: booking.finalPrice || booking.totalPrice || 0,
         paidAmount: booking.paymentStatus === 'fully_paid'
           ? (booking.finalPrice || booking.totalPrice || 0)
@@ -1399,6 +1426,9 @@ export default function VehicleBookingSchedulePage() {
                                       initialImages: (booking.vehicle?.mainImage || booking.vehicle?.images?.[0]) ? [resolveMediaUrl(booking.vehicle.mainImage || booking.vehicle.images?.[0])] : [],
                                       pricePerDay: booking.pricePerDay || 0,
                                       deposit: booking.deposit || 0,
+                                      accessories: Array.isArray(booking.accessories) && booking.accessories.length > 0
+                                        ? booking.accessories
+                                        : (booking.contract?.accessories || []),
                                     });
                                   }}
                                   style={{
@@ -1419,31 +1449,85 @@ export default function VehicleBookingSchedulePage() {
                                 </button>
                               )}
 
-                              {/* BƯỚC 4: TRẢ XE (Ảnh xe lúc trả + 2 bên ký hoàn tất) */}
-                              {isActive && (
+                              {/* BƯỚC 4: TRẢ XE (Chuyển KTV kiểm tra -> Quyết toán & Ký hoàn tất) */}
+                              {isActive && (() => {
+                                const rStatus = booking.returnStatus || 'not_returned';
+                                const rep = booking.repairSummary;
+                                const isWaitingTech = rStatus === 'customer_returned' || rStatus === 'tech_accepted';
+                                const isWaitingCustApprove = rStatus === 'inspected' && rep && ['waiting_quote', 'waiting_approval'].includes(rep.status);
+                                const isReadyToSettle = rStatus === 'inspected' && !isWaitingCustApprove;
+
+                                const btnBg = isWaitingTech
+                                  ? '#d97706'
+                                  : isWaitingCustApprove
+                                  ? '#ea580c'
+                                  : isReadyToSettle
+                                  ? '#059669'
+                                  : '#1d4ed8';
+                                const btnLabel = isWaitingTech
+                                  ? 'Chờ KTV kiểm tra'
+                                  : isWaitingCustApprove
+                                  ? 'Chờ khách duyệt thay thế'
+                                  : isReadyToSettle
+                                  ? 'Quyết toán & Trả xe'
+                                  : 'Trả xe';
+
+                                return (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     // Reset return form state
                                     setReturnImages([]);
-                                    setReturnOdo(Number(booking.checkInOdometer || booking.vehicle?.odometer || 0));
+                                    setReturnOdo(Number(booking.inspectionSummary?.returnOdometer || booking.checkOutOdometer || booking.checkInOdometer || booking.vehicle?.odometer || 0));
                                     setReturnFuel('full');
                                     setReturnNote('Khách trả xe đúng hẹn, xe nguyên vẹn không trầy xước.');
                                     setLateFee(0);
-                                    setDamageFee(0);
                                     setFuelFee(0);
                                     setHasDrawnReturnCust(false);
                                     setHasDrawnReturnStaff(false);
-                                    setIsPaymentConfirmed(true);
+                                    setReturnPaymentMethod('cash');
+                                    setReturnQrPaidSession(null);
+
+                                    const cObj = booking.contractObj;
+                                    const approvedExts = (Array.isArray(cObj?.extensions) && cObj.extensions.length > 0
+                                      ? cObj.extensions
+                                      : (Array.isArray(booking.extensions) ? booking.extensions : [])
+                                    ).filter((ext: any) => ext.status === 'approved');
+                                    const extensionFee = approvedExts.reduce((s: number, ext: any) => s + Number(ext.extraFee || 0), 0);
+                                    const extensionDays = approvedExts.reduce((s: number, ext: any) => s + Number(ext.extraDays || 0), 0);
+
+                                    // Auto-fill approved replacement parts / repair cost from Technician RepairOrder
+                                    const isRepairApproved = rep && ['customer_approved', 'in_progress', 'waiting_acceptance', 'completed'].includes(rep.status);
+                                    const approvedRepairFee = isRepairApproved
+                                      ? Number(rep.actualCost ?? rep.totalEstimatedCost ?? 0)
+                                      : 0;
+                                    setDamageFee(approvedRepairFee);
+
+                                    const totalPayableVal = Number(
+                                      cObj?.totalPayable || cObj?.totalRentalFee || booking.finalPrice || booking.totalPrice || 0
+                                    );
+                                    const depositVal = Number(cObj?.depositAmount ?? booking.deposit ?? 0);
+                                    const paidVal = Number(cObj?.paidAmount ?? 0);
+                                    const contractRemainingVal = Math.max(0, totalPayableVal - (depositVal + paidVal));
+
+                                    setIsPaymentConfirmed(contractRemainingVal + approvedRepairFee <= 0);
                                     setReturnModal({
                                       contractId: booking.contractId || booking._id,
                                       bookingId: booking._id,
+                                      bookingCode: booking.bookingCode || booking.contractCode || '',
                                       vehiclePlate: booking.vehicle?.licensePlate || '',
                                       vehicleName: booking.vehicle?.name || '',
                                       customerName: booking.customer?.fullName || 'Khách hàng',
                                       customerPhone: booking.customer?.phone || '',
-                                      totalPayable: booking.finalPrice || booking.totalPrice || 0,
-                                      deposit: Number(booking.deposit || 0),
+                                      totalPayable: totalPayableVal,
+                                      deposit: depositVal,
+                                      paidAmount: paidVal,
+                                      extensionFee,
+                                      extensionDays,
+                                      returnStatus: rStatus,
+                                      inspectionSummary: booking.inspectionSummary || null,
+                                      repairSummary: rep || null,
+                                      approvedRepairFee,
                                       checkInOdometer: Number(booking.checkInOdometer || booking.vehicle?.odometer || 0),
                                       checkInNote: booking.checkInNote || '',
                                       checkInImages: Array.isArray(booking.checkInImages) ? booking.checkInImages : [],
@@ -1452,7 +1536,7 @@ export default function VehicleBookingSchedulePage() {
                                   style={{
                                     padding: '5px 10px',
                                     borderRadius: '6px',
-                                    background: '#1d4ed8',
+                                    background: btnBg,
                                     color: '#ffffff',
                                     border: 'none',
                                     cursor: 'pointer',
@@ -1460,12 +1544,13 @@ export default function VehicleBookingSchedulePage() {
                                     alignItems: 'center',
                                     gap: '4px'
                                   }}
-                                  title="Trả xe (Chụp ảnh hiện trạng & Ký biên bản hoàn tất)"
+                                  title="Trả xe (Kiểm tra KTV, quyết toán công nợ/phụ tùng & Ký biên bản hoàn tất)"
                                 >
                                   <RotateCcw style={{ width: '13px', height: '13px' }} />
-                                  <span>Trả xe</span>
+                                  <span>{btnLabel}</span>
                                 </button>
-                              )}
+                                );
+                              })()}
 
                               {/* Xem ảnh biên bản */}
                               {(isActive || isCompleted) && booking.checkInImages?.length > 0 && (
@@ -2083,6 +2168,7 @@ export default function VehicleBookingSchedulePage() {
         customerPhone={handoverModal?.customerPhone || ''}
         initialOdometer={Number(handoverModal?.odometer || 0)}
         initialImages={handoverModal?.initialImages || []}
+        accessories={handoverModal?.accessories || []}
         isSubmitting={handoverMutation.isPending}
         onClose={() => setHandoverModal(null)}
         onConfirm={(data) => {
@@ -2113,7 +2199,7 @@ export default function VehicleBookingSchedulePage() {
             </div>
 
             {/* Vehicle & Customer Info */}
-            <div style={{ background: '#f8fafc', padding: '12px 16px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '16px', fontSize: '13px' }}>
+            <div style={{ background: '#f8fafc', padding: '12px 16px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '14px', fontSize: '13px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                 <div>Xe trả: <strong>{returnModal.vehiclePlate} ({returnModal.vehicleName})</strong></div>
                 <div>Khách trả xe: <strong>{returnModal.customerName}</strong></div>
@@ -2124,6 +2210,114 @@ export default function VehicleBookingSchedulePage() {
                 </div>
               )}
             </div>
+
+            {/* BƯỚC KIỂM TRA KỸ THUẬT & BÁO GIÁ THAY THẾ PHỤ TÙNG */}
+            {(() => {
+              const rStatus = returnModal.returnStatus || 'not_returned';
+              const rep = returnModal.repairSummary;
+              const isWaitingTech = rStatus === 'customer_returned' || rStatus === 'tech_accepted';
+              const isWaitingCustApprove = rStatus === 'inspected' && rep && ['waiting_quote', 'waiting_approval'].includes(rep.status);
+              const isRepairApproved = rep && ['customer_approved', 'in_progress', 'waiting_acceptance', 'completed'].includes(rep.status);
+
+              if (rStatus === 'not_returned') {
+                return (
+                  <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '8px', padding: '12px 14px', marginBottom: '16px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#92400e', marginBottom: '4px' }}>
+                      Bước 1: Chuyển xe sang Kỹ thuật viên kiểm tra trước khi quyết toán
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#78350f', marginBottom: '10px', lineHeight: 1.5 }}>
+                      Xe chưa được bộ phận Kỹ thuật kiểm tra 8 hạng mục. Vui lòng chuyển xe sang KTV kiểm tra — nếu có hư hỏng, KTV sẽ gửi báo giá thay thế để khách hàng xác nhận trước khi lễ tân thu tiền và hoàn tất trả xe.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={sendToInspectionMutation.isPending}
+                      onClick={() => sendToInspectionMutation.mutate({ bookingId: returnModal.bookingId, odometer: returnOdo })}
+                      style={{
+                        padding: '8px 14px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        background: '#d97706',
+                        color: '#ffffff',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {sendToInspectionMutation.isPending ? 'Đang chuyển KTV...' : '🔧 Chuyển sang Kỹ thuật viên kiểm tra ngay'}
+                    </button>
+                  </div>
+                );
+              }
+
+              if (isWaitingTech) {
+                return (
+                  <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '8px', padding: '12px 14px', marginBottom: '16px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#b45309', marginBottom: '4px' }}>
+                      ⏳ Đang chờ Kỹ thuật viên kiểm tra xe...
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#78350f', lineHeight: 1.5 }}>
+                      {rStatus === 'tech_accepted'
+                        ? 'Kỹ thuật viên đã tiếp nhận xe và đang kiểm tra 8 hạng mục. Vui lòng đợi KTV hoàn tất nghiệm thu mới bấm hoàn tất trả xe.'
+                        : 'Đã gửi thông báo sang màn hình Kỹ thuật viên (/technician). Vui lòng đợi KTV tiếp nhận và kiểm tra xong.'}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (isWaitingCustApprove) {
+                return (
+                  <div style={{ background: '#fff7ed', border: '1px solid #fdba74', borderRadius: '8px', padding: '12px 14px', marginBottom: '16px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#9a3412', marginBottom: '4px' }}>
+                      ⚠️ Phát hiện hư hỏng — Đang chờ khách hàng xác nhận thay thế phụ tùng
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#7c2d12', lineHeight: 1.5 }}>
+                      Phiếu <strong>{rep.code}</strong>: {rep.proposedSolution} • Dự kiến:{' '}
+                      <strong>{Number(rep.totalEstimatedCost || 0).toLocaleString('vi-VN')} đ</strong>. Sau khi khách bấm <strong>Đồng ý sửa chữa</strong> trên Portal, tiền phụ tùng sẽ tự động cộng vào bảng quyết toán bên dưới.
+                    </div>
+                  </div>
+                );
+              }
+
+              if (isRepairApproved) {
+                const approvedFee = Number(rep.actualCost ?? rep.totalEstimatedCost ?? 0);
+                return (
+                  <div style={{ background: '#eff6ff', border: '1px solid #93c5fd', borderRadius: '8px', padding: '12px 14px', marginBottom: '16px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#1d4ed8', marginBottom: '6px' }}>
+                      ✅ Khách đã xác nhận thay thế phụ tùng ({rep.code}) — Đã cộng +{approvedFee.toLocaleString('vi-VN')} đ
+                    </div>
+                    {Array.isArray(rep.parts) && rep.parts.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
+                        {rep.parts.map((p: any, idx: number) => (
+                          <span
+                            key={idx}
+                            style={{
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              background: '#ffffff',
+                              border: '1px solid #bfdbfe',
+                              color: '#1e3a8a',
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                            }}
+                          >
+                            {p.partName || p.name} ×{p.quantity || 1} ({Number(p.totalPrice || p.unitPrice || 0).toLocaleString('vi-VN')} đ)
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div style={{ fontSize: '12px', color: '#1e40af' }}>
+                      Chi phí thay thế phụ tùng &amp; công sửa đã được tự động điền vào ô <strong>Phí hư tổn</strong> bên dưới.
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px', fontSize: '12.5px', color: '#065f46', fontWeight: 700 }}>
+                  ✅ Kỹ thuật viên đã kiểm tra xe đạt yêu cầu (không phát sinh hư hỏng). Lễ tân có thể quyết toán và hoàn tất trả xe.
+                </div>
+              );
+            })()}
 
             {/* Odometer & Fuel */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
@@ -2321,39 +2515,156 @@ export default function VehicleBookingSchedulePage() {
               />
             </div>
 
-            {/* QUYẾT TOÁN THANH TOÁN & HOÀN CỌC */}
-            <div style={{ background: '#f8fafc', padding: '12px 16px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
-              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>
-                Quyết toán thanh toán & Tiền cọc:
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px', marginBottom: '8px' }}>
-                <div>Tiền cọc đã nhận: <strong>{Number(returnModal.deposit || 0).toLocaleString('vi-VN')} đ</strong></div>
-                <div>Tổng phụ phí phát sinh: <strong>{(Number(lateFee || 0) + Number(damageFee || 0) + Number(fuelFee || 0)).toLocaleString('vi-VN')} đ</strong></div>
-              </div>
-              {(() => {
-                const depositAmt = Number(returnModal.deposit || 0);
-                const extraAmt = Number(lateFee || 0) + Number(damageFee || 0) + Number(fuelFee || 0);
-                const balance = depositAmt - extraAmt;
-                return (
-                  <div style={{ padding: '8px 12px', borderRadius: '4px', background: balance >= 0 ? '#ecfdf5' : '#fef2f2', border: `1px solid ${balance >= 0 ? '#a7f3d0' : '#fecaca'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: balance >= 0 ? '#065f46' : '#991b1b' }}>
-                      {balance >= 0 ? 'Số tiền cọc hoàn trả cho khách:' : 'Khách cần thanh toán thêm:'}
+            {/* QUYẾT TOÁN THANH TOÁN, CÔNG NỢ GIA HẠN & PHỤ PHÍ */}
+            {(() => {
+              const totalPayableVal = Number(returnModal.totalPayable || 0);
+              const depositVal = Number(returnModal.deposit || 0);
+              const paidVal = Number(returnModal.paidAmount || 0);
+              const paidSoFar = depositVal + paidVal;
+              const contractRemaining = Math.max(0, totalPayableVal - paidSoFar);
+              const extraAmt = Number(lateFee || 0) + Number(damageFee || 0) + Number(fuelFee || 0);
+              const totalDue = contractRemaining + extraAmt;
+
+              return (
+                <div style={{ background: '#f8fafc', padding: '14px 16px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>
+                    Quyết toán công nợ &amp; Thanh toán trả xe:
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12.5px', marginBottom: '10px', color: '#334155' }}>
+                    <div>
+                      Tổng tiền hợp đồng:{' '}
+                      <strong>{totalPayableVal.toLocaleString('vi-VN')} đ</strong>
+                      {Number(returnModal.extensionFee || 0) > 0 && (
+                        <div style={{ fontSize: '11px', color: '#1d4ed8', fontWeight: 600, marginTop: '2px' }}>
+                          (gồm +{Number(returnModal.extensionFee).toLocaleString('vi-VN')} đ gia hạn +{returnModal.extensionDays} ngày)
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      Đã cọc / Đã thanh toán:{' '}
+                      <strong style={{ color: '#059669' }}>{paidSoFar.toLocaleString('vi-VN')} đ</strong>
+                      <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                        (Cọc: {depositVal.toLocaleString('vi-VN')} đ • Đã thu thêm: {paidVal.toLocaleString('vi-VN')} đ)
+                      </div>
+                    </div>
+                    <div>
+                      Công nợ HĐ còn lại:{' '}
+                      <strong style={{ color: contractRemaining > 0 ? '#dc2626' : '#059669' }}>
+                        {contractRemaining.toLocaleString('vi-VN')} đ
+                      </strong>
+                    </div>
+                    <div>
+                      Phụ phí phát sinh lúc trả:{' '}
+                      <strong>{extraAmt.toLocaleString('vi-VN')} đ</strong>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '6px',
+                      background: totalDue > 0 ? '#fef2f2' : '#ecfdf5',
+                      border: `1px solid ${totalDue > 0 ? '#fecaca' : '#a7f3d0'}`,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: totalDue > 0 ? '#991b1b' : '#065f46' }}>
+                      {totalDue > 0 ? 'Khách còn nợ cần thanh toán ngay:' : 'Đã thanh toán đủ (Không còn công nợ):'}
                     </span>
-                    <strong style={{ fontSize: '14px', color: balance >= 0 ? '#059669' : '#dc2626' }}>
-                      {Math.abs(balance).toLocaleString('vi-VN')} đ
+                    <strong style={{ fontSize: '15px', color: totalDue > 0 ? '#dc2626' : '#059669' }}>
+                      {totalDue.toLocaleString('vi-VN')} đ
                     </strong>
                   </div>
-                );
-              })()}
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 600, color: '#334155', marginTop: '10px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={isPaymentConfirmed}
-                  onChange={(e) => setIsPaymentConfirmed(e.target.checked)}
-                />
-                <span>Đã đối chiếu tình trạng xe & xác nhận thanh toán/hoàn cọc đầy đủ</span>
-              </label>
-            </div>
+
+                  {totalDue > 0 ? (
+                    <div style={{ marginTop: '12px' }}>
+                      <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturnPaymentMethod('cash');
+                            setIsPaymentConfirmed(false);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: '8px 10px',
+                            borderRadius: '6px',
+                            border: returnPaymentMethod === 'cash' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                            background: returnPaymentMethod === 'cash' ? '#eff6ff' : '#ffffff',
+                            color: returnPaymentMethod === 'cash' ? '#1d4ed8' : '#334155',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          💵 Thu tiền mặt tại quầy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturnPaymentMethod('qr');
+                            if (!returnQrPaidSession) setIsPaymentConfirmed(false);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: '8px 10px',
+                            borderRadius: '6px',
+                            border: returnPaymentMethod === 'qr' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                            background: returnPaymentMethod === 'qr' ? '#ecfdf5' : '#ffffff',
+                            color: returnPaymentMethod === 'qr' ? '#047857' : '#334155',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          📱 Khách quét mã VietQR
+                        </button>
+                      </div>
+
+                      {returnPaymentMethod === 'cash' ? (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 700, color: '#991b1b', cursor: 'pointer', padding: '8px 10px', background: '#ffffff', borderRadius: '6px', border: '1px solid #fecaca' }}>
+                          <input
+                            type="checkbox"
+                            checked={isPaymentConfirmed}
+                            onChange={(e) => setIsPaymentConfirmed(e.target.checked)}
+                          />
+                          <span>Xác nhận đã thu đủ {totalDue.toLocaleString('vi-VN')} đ tiền mặt từ khách hàng</span>
+                        </label>
+                      ) : (
+                        <div style={{ background: '#ffffff', borderRadius: '8px', border: '1px solid #cbd5e1', padding: '10px' }}>
+                          <VietQrPaymentBox
+                            bookingId={returnModal.bookingId}
+                            bookingCode={returnModal.bookingCode || returnModal.vehiclePlate}
+                            amount={totalDue}
+                            type="rental_fee"
+                            accentColor="#059669"
+                            qrSize={200}
+                            confirmLabel={`Xác nhận đã nhận ${totalDue.toLocaleString('vi-VN')} đ`}
+                            onConfirmPayment={async (session) => {
+                              setReturnQrPaidSession(session);
+                              setIsPaymentConfirmed(true);
+                              toast.success(`Đã nhận đủ ${totalDue.toLocaleString('vi-VN')} đ qua VietQR!`);
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 600, color: '#334155', marginTop: '10px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={isPaymentConfirmed}
+                        onChange={(e) => setIsPaymentConfirmed(e.target.checked)}
+                      />
+                      <span>Đã đối chiếu tình trạng xe &amp; xác nhận hoàn tất thanh lý</span>
+                    </label>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* DUAL SIGNATURE (KHÁCH TRẢ XE & NHÂN VIÊN KIỂM TRA) */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '16px' }}>
@@ -2414,12 +2725,32 @@ export default function VehicleBookingSchedulePage() {
               <button
                 type="button"
                 onClick={() => {
+                  const rStatus = returnModal.returnStatus || 'not_returned';
+                  const rep = returnModal.repairSummary;
+                  if (rStatus !== 'inspected') {
+                    toast.error('Vui lòng chuyển xe sang Kỹ thuật viên kiểm tra xong trước khi hoàn tất trả xe!');
+                    return;
+                  }
+                  if (rep && ['waiting_quote', 'waiting_approval'].includes(rep.status)) {
+                    toast.error('Đang chờ khách hàng xác nhận báo giá thay thế phụ tùng trên Portal!');
+                    return;
+                  }
                   if (returnImages.length === 0) {
                     toast.error('Vui lòng chụp ảnh kiểm tra xe lúc nhận lại!');
                     return;
                   }
+                  const totalPayableVal = Number(returnModal.totalPayable || 0);
+                  const paidSoFar = Number(returnModal.deposit || 0) + Number(returnModal.paidAmount || 0);
+                  const contractRemaining = Math.max(0, totalPayableVal - paidSoFar);
+                  const extraAmt = Number(lateFee || 0) + Number(damageFee || 0) + Number(fuelFee || 0);
+                  const totalDue = contractRemaining + extraAmt;
+
+                  if (totalDue > 0 && returnPaymentMethod === 'qr' && !returnQrPaidSession) {
+                    toast.error(`Khách còn nợ ${totalDue.toLocaleString('vi-VN')} đ. Vui lòng chờ xác nhận thanh toán VietQR!`);
+                    return;
+                  }
                   if (!isPaymentConfirmed) {
-                    toast.error('Vui lòng xác nhận đã thanh toán / hoàn cọc đầy đủ!');
+                    toast.error(totalDue > 0 ? `Vui lòng xác nhận đã thu đủ ${totalDue.toLocaleString('vi-VN')} đ trước khi hoàn tất trả xe!` : 'Vui lòng xác nhận hoàn tất thanh lý!');
                     return;
                   }
                   if (!hasDrawnReturnCust || !hasDrawnReturnStaff) {
@@ -2440,12 +2771,40 @@ export default function VehicleBookingSchedulePage() {
                     lateFee,
                     damageFee,
                     fuelFee,
+                    finalPaymentAmount: totalDue,
                   });
                 }}
-                disabled={returnMutation.isPending}
-                style={{ padding: '9px 22px', fontSize: '13px', fontWeight: 700, background: '#059669', border: 'none', borderRadius: '6px', color: '#ffffff', cursor: 'pointer' }}
+                disabled={
+                  returnMutation.isPending ||
+                  (returnModal.returnStatus || 'not_returned') !== 'inspected' ||
+                  Boolean(returnModal.repairSummary && ['waiting_quote', 'waiting_approval'].includes(returnModal.repairSummary.status))
+                }
+                style={{
+                  padding: '9px 22px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  background:
+                    (returnModal.returnStatus || 'not_returned') !== 'inspected' ||
+                    Boolean(returnModal.repairSummary && ['waiting_quote', 'waiting_approval'].includes(returnModal.repairSummary.status))
+                      ? '#94a3b8'
+                      : '#059669',
+                  border: 'none',
+                  borderRadius: '6px',
+                  color: '#ffffff',
+                  cursor:
+                    (returnModal.returnStatus || 'not_returned') !== 'inspected' ||
+                    Boolean(returnModal.repairSummary && ['waiting_quote', 'waiting_approval'].includes(returnModal.repairSummary.status))
+                      ? 'not-allowed'
+                      : 'pointer',
+                }}
               >
-                {returnMutation.isPending ? 'Đang hoàn tất...' : 'Xác nhận thanh toán & Hoàn tất trả xe (Xe sẵn sàng cho thuê)'}
+                {returnMutation.isPending
+                  ? 'Đang hoàn tất...'
+                  : (returnModal.returnStatus || 'not_returned') !== 'inspected'
+                  ? 'Chờ KTV kiểm tra xe xong...'
+                  : returnModal.repairSummary && ['waiting_quote', 'waiting_approval'].includes(returnModal.repairSummary.status)
+                  ? 'Chờ khách xác nhận thay thế...'
+                  : 'Xác nhận thanh toán & Hoàn tất trả xe'}
               </button>
             </div>
           </div>

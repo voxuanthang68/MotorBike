@@ -194,11 +194,144 @@ exports.getQrSessionStatus = async (req, res) => {
         _id: session._id,
         sessionCode: session.sessionCode,
         status: session.status,
-        isExpired: session.status === 'expired' || remainingSeconds === 0,
+        isExpired: session.status === 'expired' || (session.status === 'active' && remainingSeconds === 0),
         remainingSeconds,
         ttlSeconds: session.ttlSeconds,
         expiresAt: session.expiresAt,
+        paidAt: session.paidAt || null,
+        reconciledVia: session.reconciledVia || 'manual',
+        bankTransactionId: session.bankTransactionId || '',
+        bankGateway: session.bankGateway || '',
         serverTime: new Date(nowMs),
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+async function reconcileSessionFromBank({ sessionCode, transferAmount, bankTransactionId, bankGateway, rawPayload }) {
+  const session = await QrPaymentSession.findOne({ sessionCode: String(sessionCode || '').toUpperCase() });
+  if (!session) {
+    return { matched: false, code: 'QR_NOT_FOUND', message: `Không tìm thấy phiên QR ${sessionCode}.` };
+  }
+  if (session.status === 'paid') {
+    return { matched: true, alreadyPaid: true, session };
+  }
+  if (session.status === 'superseded') {
+    return { matched: false, code: 'QR_SUPERSEDED', message: 'Phiên QR đã bị thay thế bởi mã mới hơn.' };
+  }
+  if (new Date() > new Date(session.expiresAt)) {
+    session.status = 'expired';
+    await session.save();
+    return { matched: false, code: 'QR_EXPIRED', message: 'Phiên QR đã hết hạn (quá 30 giây).' };
+  }
+  const paidAmt = Number(transferAmount || 0);
+  if (paidAmt < Number(session.amount || 0)) {
+    return {
+      matched: false,
+      code: 'QR_AMOUNT_MISMATCH',
+      message: `Số tiền chuyển (${paidAmt.toLocaleString('vi-VN')} đ) nhỏ hơn yêu cầu (${Number(session.amount).toLocaleString('vi-VN')} đ).`,
+    };
+  }
+
+  session.status = 'paid';
+  session.paidAt = new Date();
+  session.reconciledVia = 'webhook';
+  session.bankTransactionId = String(bankTransactionId || `FT${Date.now().toString().slice(-8)}`);
+  session.bankGateway = String(bankGateway || 'MBBank');
+  session.bankWebhookPayload = rawPayload || null;
+  await session.save();
+
+  return { matched: true, alreadyPaid: false, session };
+}
+
+// @POST /api/payments/vietqr-webhook - Bank Webhook receiver (SePay / Casso compatible)
+exports.handleVietQrWebhook = async (req, res) => {
+  try {
+    const expectedSecret = process.env.VIETQR_WEBHOOK_SECRET;
+    if (expectedSecret) {
+      const authHeader = String(req.headers.authorization || '');
+      const customSecret = String(req.headers['x-webhook-secret'] || '');
+      const token = authHeader.replace(/^(Apikey|Bearer)\s+/i, '').trim();
+      if (token !== expectedSecret && customSecret !== expectedSecret) {
+        return res.status(401).json({ success: false, message: 'Webhook secret không hợp lệ.' });
+      }
+    }
+
+    // Normalize SePay single object OR Casso { data: [...] } batch format
+    const transactions = Array.isArray(req.body?.data) ? req.body.data : [req.body];
+    const results = [];
+
+    for (const tx of transactions) {
+      const content = String(tx?.content || tx?.description || tx?.transferContent || '');
+      const transferAmount = Number(tx?.transferAmount ?? tx?.amount ?? 0);
+      const bankTransactionId = tx?.referenceCode || tx?.tid || tx?.id || `MB${Date.now().toString().slice(-8)}`;
+      const bankGateway = tx?.gateway || tx?.bankName || 'MBBank';
+      const match = /QR[A-F0-9]{6}/i.exec(content);
+
+      if (!match) {
+        results.push({ skipped: true, reason: 'NO_QR_CODE_IN_CONTENT', content });
+        continue;
+      }
+
+      const outcome = await reconcileSessionFromBank({
+        sessionCode: match[0].toUpperCase(),
+        transferAmount,
+        bankTransactionId,
+        bankGateway,
+        rawPayload: tx,
+      });
+      results.push({ sessionCode: match[0].toUpperCase(), ...outcome });
+    }
+
+    res.json({ success: true, processed: results.length, results });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @POST /api/payments/qr-session/:id/simulate-webhook - Trigger real SePay-format webhook reconciliation for live demo
+exports.simulateBankWebhook = async (req, res) => {
+  try {
+    const session = await findQrSession(req.params.id);
+    if (!session) {
+      return res.status(404).json({ success: false, code: 'QR_NOT_FOUND', message: 'Không tìm thấy phiên QR.' });
+    }
+    if (req.user.role === 'customer' && session.customer && session.customer.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Không có quyền thao tác trên phiên QR này.' });
+    }
+
+    const fakeTxId = `FT${new Date().getFullYear().toString().slice(-2)}${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const outcome = await reconcileSessionFromBank({
+      sessionCode: session.sessionCode,
+      transferAmount: session.amount,
+      bankTransactionId: fakeTxId,
+      bankGateway: 'MBBank (SePay Webhook)',
+      rawPayload: {
+        gateway: 'MBBank',
+        content: session.transferContent,
+        transferAmount: session.amount,
+        referenceCode: fakeTxId,
+        simulatedAt: new Date().toISOString(),
+      },
+    });
+
+    if (!outcome.matched) {
+      return res.status(400).json({ success: false, code: outcome.code, message: outcome.message });
+    }
+
+    res.json({
+      success: true,
+      message: `Webhook ngân hàng đã đối soát thành công (Mã GD: ${outcome.session.bankTransactionId})!`,
+      data: {
+        _id: outcome.session._id,
+        sessionCode: outcome.session.sessionCode,
+        status: outcome.session.status,
+        paidAt: outcome.session.paidAt,
+        reconciledVia: outcome.session.reconciledVia,
+        bankTransactionId: outcome.session.bankTransactionId,
+        bankGateway: outcome.session.bankGateway,
       },
     });
   } catch (error) {

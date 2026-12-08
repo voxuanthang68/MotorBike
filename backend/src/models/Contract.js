@@ -85,6 +85,25 @@ const contractSchema = new mongoose.Schema({
   },
   createdBy: { type: mongoose.Schema.Types.Mixed, ref: 'User' },
   notes: String,
+  // Rental extension (Gia hạn thuê xe)
+  pendingExtension: {
+    requestedEndDate: Date,
+    extraDays: Number,
+    extraFee: Number,
+    note: String,
+    requestedAt: Date,
+    requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  },
+  extensions: [{
+    previousEndDate: Date,
+    newEndDate: Date,
+    extraDays: Number,
+    extraFee: Number,
+    note: String,
+    status: { type: String, enum: ['approved', 'rejected'], default: 'approved' },
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: { type: Date, default: Date.now },
+  }],
 }, { timestamps: true });
 
 contractSchema.pre('save', function() {

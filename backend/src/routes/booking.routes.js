@@ -14,6 +14,7 @@ router.post('/checkout', ctrl.checkout);
 router.get('/', ctrl.getAll);
 router.get('/:id', ctrl.getById);
 router.put('/:id/status', authorize('owner', 'admin', 'receptionist', 'support'), ctrl.updateStatus);
+router.post('/:id/extend-request', ctrl.requestExtension);
 router.put('/:id/checkin', authorize('owner', 'admin', 'receptionist', 'technician'), upload.array('images', 10), ctrl.checkIn);
 router.put('/:id/checkout', authorize('owner', 'admin', 'receptionist', 'technician'), upload.array('images', 10), ctrl.checkOut);
 

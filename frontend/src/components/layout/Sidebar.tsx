@@ -20,6 +20,7 @@ const navItems: NavItem[] = [
   { href: '/dashboard/contracts', label: 'Quản lý hợp đồng', icon: '📄', roles: ['owner', 'admin', 'receptionist', 'support', 'technician', 'accountant'] },
   { href: '/dashboard/schedule', label: 'Lịch đặt xe', icon: '📅', roles: ['owner', 'admin', 'receptionist', 'support', 'technician', 'accountant'] },
   { href: '/dashboard/vehicles', label: 'Quản lý xe', icon: '🏍️', roles: ['owner', 'admin', 'technician', 'receptionist', 'support', 'accountant'] },
+  { href: '/dashboard/gps', label: 'Định vị GPS xe', icon: '📍', roles: ['owner', 'admin', 'receptionist', 'technician', 'support'] },
   { href: '/dashboard/bookings', label: 'Quản lý đặt xe', icon: '📋', roles: ['owner', 'admin', 'receptionist', 'support', 'technician', 'accountant'] },
   { href: '/dashboard/customers', label: 'Khách hàng', icon: '👥', roles: ['owner', 'admin', 'receptionist', 'support', 'accountant'] },
   { href: '/dashboard/notifications', label: 'Thông báo', icon: '🔔', roles: ['owner', 'admin', 'receptionist', 'support', 'accountant'] },
@@ -113,6 +114,7 @@ export default function Sidebar() {
   const ownerNavItems: NavItem[] = [
     { href: '/dashboard', label: 'Tổng quan & Doanh thu', icon: '📊' },
     { href: '/dashboard/vehicles', label: 'Quản lý xe & Giá thuê', icon: '🏍️' },
+    { href: '/dashboard/gps', label: 'Định vị GPS đội xe', icon: '📍' },
     { href: '/dashboard/promotions', label: 'Khuyến mãi & Mã giảm giá', icon: '🎁' },
     { href: '/dashboard/users', label: 'Quản lý nhân viên', icon: '👥' },
     { href: '/dashboard/payments', label: 'Doanh thu', icon: '💰' },

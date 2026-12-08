@@ -11,6 +11,7 @@ import StandardRentalContractDocument, {
   buildStandardContractTerms,
   mapContractToStandardData,
 } from '@/components/contract/StandardRentalContractDocument';
+import HandoverProtocolModal from '@/components/booking/HandoverProtocolModal';
 import {
   Search,
   Plus,
@@ -60,13 +61,18 @@ export default function ContractsDashboardPage() {
   const [showEditModal, setShowEditModal] = useState<any | null>(null);
   const [showImagesModal, setShowImagesModal] = useState<any | null>(null);
   const [showSignModal, setShowSignModal] = useState<any | null>(null);
+  const [handoverContract, setHandoverContract] = useState<any | null>(null);
+  const [extendContract, setExtendContract] = useState<any | null>(null);
+  const [extendDays, setExtendDays] = useState<string>('1');
+  const [extendCustomFee, setExtendCustomFee] = useState<string>('');
+  const [extendNote, setExtendNote] = useState<string>('');
   const [deleteTargetContract, setDeleteTargetContract] = useState<any | null>(null);
 
   // E-sign state
   const contractCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawingContract, setIsDrawingContract] = useState(false);
   const [hasDrawnContract, setHasDrawnContract] = useState(false);
-  const [contractSignRole, setContractSignRole] = useState<'customer' | 'staff'>('customer');
+  const [contractSignRole, setContractSignRole] = useState<'customer' | 'staff'>('staff');
 
   // Form states for creating a new contract
   const toLocalDateTimeInput = (date: Date) => {
@@ -355,6 +361,47 @@ export default function ContractsDashboardPage() {
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Lưu chữ ký hợp đồng thất bại.');
     }
+  });
+
+  const handoverMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: any }) => {
+      const res = await api.put(`/contracts/${id}/handover`, data);
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success('Bàn giao xe thành công! Ảnh xe và chữ ký 2 bên đã được lưu.');
+      queryClient.invalidateQueries({ queryKey: ['contracts'] });
+      queryClient.invalidateQueries({ queryKey: ['contracts-today'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['vehicles'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setHandoverContract(null);
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Bàn giao xe thất bại.');
+    },
+  });
+
+  const extendMutation = useMutation({
+    mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
+      const res = await api.put(`/contracts/${id}/extend`, payload);
+      return res.data;
+    },
+    onSuccess: (res: any) => {
+      toast.success(res?.message || 'Đã cập nhật gia hạn hợp đồng!');
+      queryClient.invalidateQueries({ queryKey: ['contracts'] });
+      queryClient.invalidateQueries({ queryKey: ['contracts-today'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings-schedule'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setExtendContract(null);
+      setExtendDays('1');
+      setExtendCustomFee('');
+      setExtendNote('');
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Không thể xử lý gia hạn hợp đồng.');
+    },
   });
 
   const startDrawingContract = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
@@ -808,6 +855,7 @@ export default function ContractsDashboardPage() {
                 {contracts.map((c: any, idx: number) => {
                   const isOverdue = c.isOverdue || (c.status === 'active' && new Date(c.endDate) < new Date());
                   const remainingDebt = Number(c.remainingDebt ?? Math.max(0, (c.totalPayable || 0) - ((c.depositAmount || 0) + (c.paidAmount || 0))));
+                  const pendingExt = c.pendingExtension?.requestedEndDate ? c.pendingExtension : c.booking?.pendingExtension;
 
                   return (
                     <tr
@@ -898,6 +946,14 @@ export default function ContractsDashboardPage() {
                           <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#eff6ff', color: '#2563eb' }}>
                             Đang thuê
                           </span>
+                        ) : c.status === 'confirmed' ? (
+                          <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#eff6ff', color: '#1d4ed8' }}>
+                            Chờ giao xe
+                          </span>
+                        ) : c.status === 'pending_approval' ? (
+                          <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#fef3c7', color: '#b45309' }}>
+                            Chờ duyệt
+                          </span>
                         ) : c.status === 'pending_signature' ? (
                           <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#fefce8', color: '#ca8a04' }}>
                             Chờ ký
@@ -910,6 +966,13 @@ export default function ContractsDashboardPage() {
                           <span style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, background: '#f8fafc', color: '#64748b' }}>
                             {c.status}
                           </span>
+                        )}
+                        {pendingExt?.requestedEndDate && (
+                          <div style={{ marginTop: '4px' }}>
+                            <span style={{ display: 'inline-flex', padding: '2px 8px', borderRadius: '9999px', fontSize: '10.5px', fontWeight: 700, background: '#fffbeb', color: '#b45309', border: '1px solid #fcd34d' }}>
+                              ⏱ Xin gia hạn +{pendingExt.extraDays} ngày
+                            </span>
+                          </div>
                         )}
                       </td>
 
@@ -939,7 +1002,11 @@ export default function ContractsDashboardPage() {
                           {(c.status === 'pending_signature' || c.status === 'pending_approval' || !c.customerSignature || !c.staffSignature) && c.status !== 'completed' && c.status !== 'cancelled' && (
                             <button
                               type="button"
-                              onClick={() => setShowSignModal(c)}
+                              onClick={() => {
+                                setContractSignRole('staff');
+                                setHasDrawnContract(false);
+                                setShowSignModal(c);
+                              }}
                               style={{
                                 padding: '5px 9px',
                                 background: '#059669',
@@ -959,16 +1026,18 @@ export default function ContractsDashboardPage() {
                             </button>
                           )}
 
-                          {/* Giao xe (nếu đã duyệt confirmed chờ giao xe) */}
+                          {/* Giao xe (mở thẳng biên bản giao xe ảnh & ký ngay tại đây) */}
                           {c.status === 'confirmed' && (
-                            <Link
-                              href="/dashboard/bookings"
+                            <button
+                              type="button"
+                              onClick={() => setHandoverContract(c)}
                               style={{
                                 padding: '5px 9px',
                                 background: '#2563eb',
                                 color: '#ffffff',
                                 borderRadius: '6px',
-                                textDecoration: 'none',
+                                border: 'none',
+                                cursor: 'pointer',
                                 fontWeight: 700,
                                 fontSize: '11.5px',
                                 display: 'inline-flex',
@@ -976,8 +1045,34 @@ export default function ContractsDashboardPage() {
                                 gap: '4px'
                               }}
                             >
-                              Giao xe (Ảnh &amp; Ký)
-                            </Link>
+                              <Camera style={{ width: '13px', height: '13px' }} />
+                              <span>Giao xe (Ảnh &amp; Ký)</span>
+                            </button>
+                          )}
+
+                          {/* Gia hạn / Duyệt gia hạn */}
+                          {(c.status === 'active' || c.status === 'confirmed') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExtendContract(c);
+                                setExtendDays(String(pendingExt?.extraDays || 1));
+                                setExtendCustomFee('');
+                                setExtendNote('');
+                              }}
+                              style={{
+                                padding: '5px 9px',
+                                borderRadius: '6px',
+                                border: pendingExt?.requestedEndDate ? 'none' : '1px solid #c7d2fe',
+                                background: pendingExt?.requestedEndDate ? '#d97706' : '#eef2ff',
+                                color: pendingExt?.requestedEndDate ? '#ffffff' : '#4338ca',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                fontSize: '11.5px',
+                              }}
+                            >
+                              {pendingExt?.requestedEndDate ? '⏱ Duyệt gia hạn' : '⏱ Gia hạn'}
+                            </button>
                           )}
 
                           {/* Trả xe (nếu chưa hoàn thành) */}
@@ -1870,49 +1965,57 @@ export default function ContractsDashboardPage() {
               </div>
             </div>
 
-            {/* Role Tab */}
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
-              <button
-                type="button"
-                onClick={() => setContractSignRole('customer')}
+            {/* Trạng thái chữ ký Bên B (Khách hàng đã ký khi đọc & đặt xe) */}
+            {showSignModal.customerSignature ? (
+              <div
                 style={{
-                  flex: 1,
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  border: contractSignRole === 'customer' ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                  background: contractSignRole === 'customer' ? '#eff6ff' : '#ffffff',
-                  color: contractSignRole === 'customer' ? '#1d4ed8' : '#64748b',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  marginBottom: '14px',
                 }}
               >
-                Khách hàng ký (Bên B)
-              </button>
-              <button
-                type="button"
-                onClick={() => setContractSignRole('staff')}
+                <div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#065f46' }}>
+                    ✓ Khách hàng (Bên B) đã ký hợp đồng điện tử
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#047857', marginTop: '2px' }}>
+                    Lễ tân chỉ cần ký xác nhận phần Đại diện cửa hàng (Bên A) bên dưới.
+                  </div>
+                </div>
+                <img
+                  src={showSignModal.customerSignature}
+                  alt="Chữ ký khách hàng"
+                  style={{ height: '44px', maxWidth: '120px', objectFit: 'contain', background: '#ffffff', border: '1px solid #d1fae5', borderRadius: '6px', padding: '2px 6px' }}
+                />
+              </div>
+            ) : (
+              <div
                 style={{
-                  flex: 1,
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  border: contractSignRole === 'staff' ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                  background: contractSignRole === 'staff' ? '#eff6ff' : '#ffffff',
-                  color: contractSignRole === 'staff' ? '#1d4ed8' : '#64748b',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  marginBottom: '14px',
+                  fontSize: '12px',
+                  color: '#92400e',
+                  fontWeight: 600,
                 }}
               >
-                Đại diện ký (Bên A)
-              </button>
-            </div>
+                ⚠️ Khách hàng (Bên B) chưa ký điện tử. Bạn có thể ký duyệt phần Đại diện (Bên A) bên dưới hoặc gửi link ký cho khách.
+              </div>
+            )}
 
-            {/* Canvas signature pad */}
+            {/* Canvas signature pad — Chỉ ký phần Đại diện cửa hàng (Bên A) */}
             <div style={{ marginBottom: '16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>
-                  Vẽ chữ ký của bạn tại đây *
+                <label style={{ fontSize: '12.5px', fontWeight: 700, color: '#1d4ed8' }}>
+                  ✍️ Chữ ký Đại diện cửa hàng / Lễ tân (Bên A) *
                 </label>
                 <button
                   type="button"
@@ -1953,29 +2056,31 @@ export default function ContractsDashboardPage() {
 
             {/* Actions */}
             <div style={{ display: 'flex', gap: '10px' }}>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(`${window.location.origin}/portal`);
-                  toast.success('Đã sao chép link ký hợp đồng gửi cho khách!');
-                }}
-                style={{
-                  padding: '9px 14px',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  background: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  color: '#0f172a',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                }}
-              >
-                <Copy style={{ width: '14px', height: '14px' }} />
-                <span>Link gửi khách</span>
-              </button>
+              {!showSignModal.customerSignature && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(`${window.location.origin}/portal`);
+                    toast.success('Đã sao chép link ký hợp đồng gửi cho khách!');
+                  }}
+                  style={{
+                    padding: '9px 14px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    background: '#ffffff',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '6px',
+                    color: '#0f172a',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <Copy style={{ width: '14px', height: '14px' }} />
+                  <span>Link gửi khách</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2008,7 +2113,7 @@ export default function ContractsDashboardPage() {
                     contractId: showSignModal._id,
                     contractCode: showSignModal.contractCode,
                     signature,
-                    role: contractSignRole,
+                    role: 'staff',
                   });
                 }}
                 disabled={signContractMutation.isPending}
@@ -2106,6 +2211,283 @@ export default function ContractsDashboardPage() {
           </div>
         </div>
       )}
+
+      {/* Modal Gia hạn hợp đồng (Duyệt yêu cầu / Gia hạn trực tiếp) */}
+      {extendContract && (() => {
+        const pendingExt = extendContract.pendingExtension?.requestedEndDate
+          ? extendContract.pendingExtension
+          : extendContract.booking?.pendingExtension;
+        const currentEnd = new Date(extendContract.endDate);
+        const safeDays = Math.min(60, Math.max(1, Number(extendDays) || 1));
+        const previewEnd = pendingExt?.requestedEndDate
+          ? new Date(pendingExt.requestedEndDate)
+          : new Date(currentEnd.getTime() + safeDays * 86400000);
+        const dailyRate = Number(extendContract.pricePerDay || extendContract.booking?.pricePerDay || extendContract.vehicle?.pricePerDay || 0);
+        const autoExtraFee = pendingExt?.requestedEndDate
+          ? Number(pendingExt.extraFee || 0)
+          : safeDays * dailyRate;
+        const displayFee = extendCustomFee !== '' ? Math.max(0, Number(extendCustomFee) || 0) : autoExtraFee;
+
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.55)',
+              zIndex: 1050,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+            }}
+            onClick={() => setExtendContract(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: '#ffffff',
+                borderRadius: '12px',
+                width: '100%',
+                maxWidth: '500px',
+                padding: '24px',
+                boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
+                color: '#0f172a',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
+                    {pendingExt?.requestedEndDate ? '⏱ Duyệt yêu cầu gia hạn thuê xe' : '⏱ Gia hạn hợp đồng thuê xe'}
+                  </h3>
+                  <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '2px' }}>
+                    {extendContract.contractCode} • {extendContract.vehicleInfo?.licensePlate || extendContract.vehicle?.licensePlate} • {extendContract.customerInfo?.fullName || extendContract.customer?.fullName}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExtendContract(null)}
+                  style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#64748b' }}
+                >
+                  ×
+                </button>
+              </div>
+
+              {pendingExt?.requestedEndDate ? (
+                <div
+                  style={{
+                    background: '#fffbeb',
+                    border: '1px solid #fcd34d',
+                    borderRadius: '8px',
+                    padding: '12px 14px',
+                    marginBottom: '14px',
+                    fontSize: '13px',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: '#b45309', marginBottom: '4px' }}>
+                    Khách hàng đã gửi yêu cầu gia hạn +{pendingExt.extraDays} ngày
+                  </div>
+                  {pendingExt.note && (
+                    <div style={{ color: '#78350f', fontSize: '12.5px' }}>Ghi chú khách: &ldquo;{pendingExt.note}&rdquo;</div>
+                  )}
+                </div>
+              ) : (
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                    Số ngày gia hạn thêm *
+                  </label>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                    {[1, 2, 3, 5, 7].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setExtendDays(String(d))}
+                        style={{
+                          padding: '5px 11px',
+                          borderRadius: '6px',
+                          border: Number(extendDays) === d ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                          background: Number(extendDays) === d ? '#eff6ff' : '#ffffff',
+                          color: Number(extendDays) === d ? '#1d4ed8' : '#334155',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        +{d} ngày
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Nhập số ngày (1 - 60)"
+                    value={extendDays}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/\D/g, '');
+                      if (raw === '') {
+                        setExtendDays('');
+                        return;
+                      }
+                      const num = Math.min(60, Number(raw));
+                      setExtendDays(String(num));
+                    }}
+                    onBlur={() => {
+                      if (!extendDays || Number(extendDays) < 1) setExtendDays('1');
+                    }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                </div>
+              )}
+
+              <div
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  padding: '12px 14px',
+                  marginBottom: '14px',
+                  fontSize: '13px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Hạn trả cũ:</span>
+                  <strong>{formatDate(currentEnd)}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Hạn trả mới:</span>
+                  <strong style={{ color: '#1d4ed8' }}>{formatDate(previewEnd)}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px dashed #cbd5e1' }}>
+                  <span style={{ color: '#64748b' }}>Phí gia hạn cộng thêm vào HĐ:</span>
+                  <strong style={{ color: '#dc2626', fontSize: '14px' }}>+{formatMoney(displayFee)} đ</strong>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px', marginBottom: '16px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                    Điều chỉnh phí gia hạn (để trống = tự động {formatMoney(autoExtraFee)} đ)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder={String(autoExtraFee)}
+                    value={extendCustomFee}
+                    onChange={(e) => setExtendCustomFee(e.target.value)}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                    Ghi chú / Lý do (nếu từ chối)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={extendNote}
+                    onChange={(e) => setExtendNote(e.target.value)}
+                    placeholder="VD: Đã kiểm tra lịch xe trống, duyệt gia hạn..."
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setExtendContract(null)}
+                  style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Đóng
+                </button>
+                {pendingExt?.requestedEndDate ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={extendMutation.isPending}
+                      onClick={() =>
+                        extendMutation.mutate({
+                          id: extendContract._id,
+                          payload: { action: 'reject', rejectReason: extendNote || 'Xe đã có lịch đặt khác' },
+                        })
+                      }
+                      style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Từ chối
+                    </button>
+                    <button
+                      type="button"
+                      disabled={extendMutation.isPending}
+                      onClick={() =>
+                        extendMutation.mutate({
+                          id: extendContract._id,
+                          payload: {
+                            action: 'approve',
+                            customExtraFee: extendCustomFee !== '' ? Number(extendCustomFee) : undefined,
+                            note: extendNote,
+                          },
+                        })
+                      }
+                      style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', background: '#059669', color: '#ffffff', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {extendMutation.isPending ? 'Đang xử lý...' : '✓ Duyệt gia hạn'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={extendMutation.isPending}
+                    onClick={() =>
+                      extendMutation.mutate({
+                        id: extendContract._id,
+                        payload: {
+                          action: 'direct',
+                          extraDays: safeDays,
+                          customExtraFee: extendCustomFee !== '' ? Number(extendCustomFee) : undefined,
+                          note: extendNote,
+                        },
+                      })
+                    }
+                    style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', background: '#2563eb', color: '#ffffff', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    {extendMutation.isPending ? 'Đang xử lý...' : 'Xác nhận gia hạn'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Handover Protocol Modal (Mở trực tiếp khi bấm Giao xe) */}
+      <HandoverProtocolModal
+        isOpen={Boolean(handoverContract)}
+        vehiclePlate={handoverContract?.vehicleInfo?.licensePlate || handoverContract?.vehicle?.licensePlate || ''}
+        vehicleName={handoverContract?.vehicleInfo?.name || handoverContract?.vehicle?.name || 'Xe thuê'}
+        customerName={handoverContract?.customerInfo?.fullName || handoverContract?.customer?.fullName || 'Khách hàng'}
+        customerPhone={handoverContract?.customerInfo?.phone || handoverContract?.customer?.phone || ''}
+        initialOdometer={Number(handoverContract?.checkInOdometer || handoverContract?.vehicle?.odometer || 0)}
+        initialImages={
+          (handoverContract?.vehicle?.mainImage || handoverContract?.vehicle?.images?.[0])
+            ? [resolveMediaUrl(handoverContract.vehicle.mainImage || handoverContract.vehicle.images[0])]
+            : []
+        }
+        accessories={
+          Array.isArray(handoverContract?.accessories) && handoverContract.accessories.length > 0
+            ? handoverContract.accessories
+            : (handoverContract?.booking?.accessories || [])
+        }
+        isSubmitting={handoverMutation.isPending}
+        onClose={() => setHandoverContract(null)}
+        onConfirm={(payload) => {
+          if (!handoverContract) return;
+          handoverMutation.mutate({
+            id: handoverContract._id,
+            data: payload,
+          });
+        }}
+      />
 
     </div>
   );

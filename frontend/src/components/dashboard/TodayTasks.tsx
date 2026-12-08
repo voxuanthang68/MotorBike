@@ -206,6 +206,7 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
         },
         startDate: b.startDate,
         endDate: b.endDate,
+        accessories: Array.isArray(b.accessories) ? b.accessories : [],
         totalPayable: finalPrice,
         remainingDebt: debt,
         checkInOdometer: b.checkInOdometer,
@@ -1280,6 +1281,11 @@ export default function TodayTasks({ standalone = false }: TodayTasksProps) {
           handoverModalContract?.vehicle?.mainImage || handoverModalContract?.vehicle?.images?.[0]
             ? [resolveVehicleImage(handoverModalContract.vehicle)]
             : []
+        }
+        accessories={
+          Array.isArray(handoverModalContract?.accessories) && handoverModalContract.accessories.length > 0
+            ? handoverModalContract.accessories
+            : (handoverModalContract?.booking?.accessories || [])
         }
         isSubmitting={handoverMutation.isPending}
         onClose={() => setHandoverModalContract(null)}

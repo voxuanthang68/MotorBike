@@ -6,6 +6,8 @@ const Contract = require('../models/Contract');
 const Payment = require('../models/Payment');
 const QrPaymentSession = require('../models/QrPaymentSession');
 const Promotion = require('../models/Promotion');
+const RepairOrder = require('../models/RepairOrder');
+const ReturnInspection = require('../models/ReturnInspection');
 const mongoose = require('mongoose');
 const { validatePhone } = require('../utils/phoneValidator');
 
@@ -195,9 +197,58 @@ exports.getAll = async (req, res) => {
       .skip((page - 1) * limit)
       .limit(Number(limit));
 
+    const bookingIds = bookings.map((b) => b._id);
+    const [repairs, inspections] = bookingIds.length
+      ? await Promise.all([
+          RepairOrder.find({ booking: { $in: bookingIds } }).sort({ createdAt: -1 }).lean(),
+          ReturnInspection.find({ booking: { $in: bookingIds } }).sort({ createdAt: -1 }).lean(),
+        ])
+      : [[], []];
+
+    const repairByBooking = new Map();
+    for (const r of repairs) {
+      const bid = String(r.booking);
+      if (!repairByBooking.has(bid)) {
+        repairByBooking.set(bid, {
+          id: String(r._id),
+          code: r.code,
+          status: r.status,
+          proposedSolution: r.proposedSolution || '',
+          parts: Array.isArray(r.parts) ? r.parts : [],
+          totalPartsPrice: Number(r.totalPartsPrice || 0),
+          totalLaborFee: Number(r.totalLaborFee || 0),
+          totalEstimatedCost: Number(r.totalEstimatedCost || 0),
+          actualCost: r.actualCost !== undefined ? Number(r.actualCost) : undefined,
+        });
+      }
+    }
+
+    const inspectionByBooking = new Map();
+    for (const ins of inspections) {
+      const bid = String(ins.booking);
+      if (!inspectionByBooking.has(bid)) {
+        inspectionByBooking.set(bid, {
+          id: String(ins._id),
+          code: ins.code,
+          status: ins.status,
+          returnOdometer: ins.returnOdometer,
+          overallNote: ins.overallNote || '',
+          updatedAt: ins.updatedAt,
+        });
+      }
+    }
+
+    const enrichedBookings = bookings.map((b) => {
+      const obj = b.toObject();
+      const bid = String(b._id);
+      obj.repairSummary = repairByBooking.get(bid) || null;
+      obj.inspectionSummary = inspectionByBooking.get(bid) || null;
+      return obj;
+    });
+
     res.json({
       success: true,
-      data: bookings,
+      data: enrichedBookings,
       pagination: { total, page: Number(page), limit: Number(limit), pages: Math.ceil(total / limit) }
     });
   } catch (error) {
@@ -311,7 +362,7 @@ exports.checkout = async (req, res) => {
     if (req.user.role === 'customer' && activeQrSession.customer && activeQrSession.customer.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Bạn không có quyền sử dụng mã QR thanh toán này.' });
     }
-    if (activeQrSession.status === 'paid') {
+    if (activeQrSession.status === 'paid' && activeQrSession.payment) {
       return res.status(400).json({
         success: false,
         code: 'QR_ALREADY_PAID',
@@ -961,6 +1012,116 @@ exports.checkOut = async (req, res) => {
     });
 
     res.json({ success: true, message: 'Check-out thành công.', data: booking });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @POST /api/bookings/:id/extend-request - Customer requests rental extension
+exports.requestExtension = async (req, res) => {
+  try {
+    const { extraDays, newEndDate, note } = req.body || {};
+    const booking = await Booking.findById(req.params.id)
+      .populate('vehicle', 'name licensePlate pricePerDay')
+      .populate('customer', 'fullName phone');
+    if (!booking) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn thuê xe.' });
+
+    if (req.user.role === 'customer' && String(booking.customer?._id || booking.customer) !== String(req.user._id)) {
+      return res.status(403).json({ success: false, message: 'Bạn không có quyền gia hạn đơn thuê này.' });
+    }
+
+    if (!['active', 'confirmed', 'overdue'].includes(booking.status)) {
+      return res.status(400).json({ success: false, message: 'Chỉ có thể gia hạn các đơn đang thuê hoặc đã xác nhận.' });
+    }
+
+    if (booking.returnStatus && booking.returnStatus !== 'not_returned') {
+      return res.status(400).json({ success: false, message: 'Đơn đã báo trả xe, không thể gửi yêu cầu gia hạn.' });
+    }
+
+    const currentEnd = new Date(booking.endDate);
+    if (Number.isNaN(currentEnd.getTime())) {
+      return res.status(400).json({ success: false, message: 'Ngày trả hiện tại không hợp lệ.' });
+    }
+
+    let targetEnd = null;
+    let computedDays = 0;
+
+    if (extraDays !== undefined && Number(extraDays) > 0) {
+      computedDays = Math.min(60, Math.max(1, Math.round(Number(extraDays))));
+      targetEnd = new Date(currentEnd.getTime() + computedDays * 86400000);
+    } else if (newEndDate) {
+      targetEnd = new Date(newEndDate);
+      if (Number.isNaN(targetEnd.getTime()) || targetEnd <= currentEnd) {
+        return res.status(400).json({ success: false, message: 'Ngày trả mới phải sau ngày trả hiện tại.' });
+      }
+      computedDays = Math.max(1, Math.ceil((targetEnd.getTime() - currentEnd.getTime()) / 86400000));
+    } else {
+      return res.status(400).json({ success: false, message: 'Vui lòng chọn số ngày gia hạn hoặc ngày trả xe mới.' });
+    }
+
+    // Check if another customer already booked this vehicle in the extended window
+    const vehicleId = booking.vehicle?._id || booking.vehicle;
+    if (vehicleId) {
+      const conflictingBooking = await Booking.findOne({
+        _id: { $ne: booking._id },
+        vehicle: vehicleId,
+        status: { $in: ['pending', 'confirmed', 'active'] },
+        startDate: { $lt: targetEnd },
+        endDate: { $gt: currentEnd },
+      }).sort({ startDate: 1 });
+
+      if (conflictingBooking) {
+        const conflictDateStr = new Date(conflictingBooking.startDate).toLocaleDateString('vi-VN');
+        return res.status(409).json({
+          success: false,
+          message: `Xe đã có lịch đặt khác từ ngày ${conflictDateStr} nên không thể gia hạn đến ${targetEnd.toLocaleDateString('vi-VN')}. Vui lòng chọn ít ngày hơn hoặc liên hệ cửa hàng để đổi xe.`,
+        });
+      }
+    }
+
+    const dailyRate = Number(booking.pricePerDay || booking.vehicle?.pricePerDay || 0);
+    const extraFee = computedDays * dailyRate;
+
+    const pendingPayload = {
+      requestedEndDate: targetEnd,
+      extraDays: computedDays,
+      extraFee,
+      note: String(note || '').trim() || `Khách yêu cầu gia hạn thêm ${computedDays} ngày`,
+      requestedAt: new Date(),
+      requestedBy: req.user._id,
+    };
+
+    booking.pendingExtension = pendingPayload;
+    await booking.save();
+
+    // Sync pending extension to linked contract(s)
+    await Contract.updateMany(
+      { booking: booking._id },
+      { $set: { pendingExtension: pendingPayload } }
+    );
+
+    // Notify staff (owner, admin, receptionist)
+    try {
+      const staffUsers = await User.find({ role: { $in: ['owner', 'admin', 'receptionist'] } }).select('_id');
+      if (staffUsers.length > 0) {
+        await Notification.insertMany(
+          staffUsers.map((u) => ({
+            recipient: u._id,
+            title: `⏱ Yêu cầu gia hạn thuê xe (${booking.bookingCode})`,
+            message: `Khách ${booking.customer?.fullName || 'thuê xe'} xin gia hạn xe ${booking.vehicle?.licensePlate || ''} thêm ${computedDays} ngày đến ${targetEnd.toLocaleDateString('vi-VN')} (+${extraFee.toLocaleString('vi-VN')}đ).`,
+            type: 'booking',
+            link: '/dashboard/contracts',
+            data: { bookingId: booking._id, extraDays: computedDays, extraFee },
+          }))
+        );
+      }
+    } catch {}
+
+    res.json({
+      success: true,
+      message: `Đã gửi yêu cầu gia hạn thêm ${computedDays} ngày (+${extraFee.toLocaleString('vi-VN')}đ). Cửa hàng sẽ xác nhận trong giây lát.`,
+      data: booking,
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

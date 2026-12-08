@@ -133,6 +133,9 @@ export default function CustomerPortalPage() {
   const [returnModalBooking, setReturnModalBooking] = useState<any | null>(null);
   const [customerReturnNote, setCustomerReturnNote] = useState('Khách xác nhận trả xe đúng hẹn tại cửa hàng');
   const [customerReturnOdo, setCustomerReturnOdo] = useState<string>('');
+  const [extendModalBooking, setExtendModalBooking] = useState<any | null>(null);
+  const [extendDays, setExtendDays] = useState<string>('1');
+  const [extendNote, setExtendNote] = useState<string>('');
   const [qrPayBooking, setQrPayBooking] = useState<any | null>(null);
   const [qrPayMode, setQrPayMode] = useState<'full' | 'deposit'>('full');
   const [qrPayLoading, setQrPayLoading] = useState(false);
@@ -444,6 +447,24 @@ export default function CustomerPortalPage() {
       toast.success('Đã xác nhận trả xe! Kỹ thuật viên sẽ tiếp nhận kiểm tra ngay.');
     },
     onError: (err: any) => toast.error(err.response?.data?.message || 'Không thể gửi yêu cầu trả xe!')
+  });
+
+  const extendRequestMutation = useMutation({
+    mutationFn: async ({ id, extraDays, note }: { id: string; extraDays: number; note: string }) => {
+      const res = await api.post(`/bookings/${id}/extend-request`, { extraDays, note });
+      return res.data;
+    },
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['my-contracts'] });
+      setExtendModalBooking(null);
+      setExtendDays('1');
+      setExtendNote('');
+      toast.success(res?.message || 'Đã gửi yêu cầu gia hạn thuê xe!');
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Không thể gửi yêu cầu gia hạn!');
+    },
   });
 
   const repairFeedbackMutation = useMutation({
@@ -1533,8 +1554,52 @@ export default function CustomerPortalPage() {
                             ↩ Trả xe ngay
                           </button>
                         )}
+                        {['active', 'confirmed', 'overdue'].includes(b.status) && (!b.returnStatus || b.returnStatus === 'not_returned') && (
+                          b.pendingExtension?.requestedEndDate ? (
+                            <div
+                              style={{
+                                minWidth: 150,
+                                padding: '8px 12px',
+                                borderRadius: 10,
+                                border: '1px solid #fcd34d',
+                                background: '#fffbeb',
+                                color: '#b45309',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                textAlign: 'center',
+                              }}
+                            >
+                              ⏱ Chờ duyệt gia hạn (+{b.pendingExtension.extraDays} ngày)
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setExtendDays('1');
+                                setExtendNote('');
+                                setExtendModalBooking(b);
+                              }}
+                              style={{ minWidth: 150, padding: '10px 14px', borderRadius: 10, border: '1px solid #93c5fd', background: '#eff6ff', color: '#1d4ed8', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              ⏱ Gia hạn thuê
+                            </button>
+                          )
+                        )}
                       </div>
                     </div>
+
+                    {/* Thông tin lịch sử gia hạn nếu có */}
+                    {Array.isArray(b.extensions) && b.extensions.filter((ext: any) => ext.status === 'approved').length > 0 && (
+                      <div style={{ padding: '10px 22px', background: '#eff6ff', borderTop: '1px solid #dbeafe', fontSize: 12.5, color: '#1e40af', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                        <strong>⏱ Đã gia hạn:</strong>
+                        {b.extensions
+                          .filter((ext: any) => ext.status === 'approved')
+                          .map((ext: any, idx: number) => (
+                            <span key={idx} style={{ background: '#fff', border: '1px solid #bfdbfe', padding: '2px 8px', borderRadius: 999, fontWeight: 600 }}>
+                              +{ext.extraDays} ngày (đến {new Date(ext.newEndDate).toLocaleDateString('vi-VN')} • +{(ext.extraFee || 0).toLocaleString('vi-VN')}đ)
+                            </span>
+                          ))}
+                      </div>
+                    )}
 
                     {/* Báo giá sửa chữa kỹ thuật nếu có */}
                     {(myRepairsData?.data || []).filter((r: any) => r.bookingCode === b.bookingCode).map((rep: any) => (
@@ -3226,6 +3291,161 @@ export default function CustomerPortalPage() {
           </form>
         </div>
       )}
+
+      {/* Modal Gia Hạn Thuê Xe */}
+      {extendModalBooking && (() => {
+        const currentEnd = new Date(extendModalBooking.endDate);
+        const safeDays = Math.min(60, Math.max(1, Number(extendDays) || 1));
+        const previewEnd = new Date(currentEnd.getTime() + safeDays * 86400000);
+        const dailyRate = Number(extendModalBooking.pricePerDay || extendModalBooking.vehicle?.pricePerDay || 0);
+        const estimatedExtraFee = safeDays * dailyRate;
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15,23,42,0.58)',
+              zIndex: 1200,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+            }}
+            onClick={() => setExtendModalBooking(null)}
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => {
+                e.preventDefault();
+                extendRequestMutation.mutate({
+                  id: extendModalBooking._id,
+                  extraDays: safeDays,
+                  note: extendNote,
+                });
+              }}
+              style={{
+                background: '#ffffff',
+                borderRadius: '18px',
+                padding: '24px',
+                width: '100%',
+                maxWidth: '480px',
+                boxShadow: '0 24px 60px rgba(15,23,42,0.22)',
+              }}
+            >
+              <h3 style={{ margin: '0 0 6px', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                ⏱ Yêu cầu gia hạn thuê xe
+              </h3>
+              <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#475569' }}>
+                Đơn <strong>{extendModalBooking.bookingCode}</strong> • Xe{' '}
+                <strong>{extendModalBooking.vehicle?.name}</strong> ({extendModalBooking.vehicle?.licensePlate})
+              </p>
+
+              <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                  Chọn số ngày muốn thuê thêm *
+                </label>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                  {[1, 2, 3, 5, 7].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setExtendDays(String(d))}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        border: Number(extendDays) === d ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                        background: Number(extendDays) === d ? '#eff6ff' : '#ffffff',
+                        color: Number(extendDays) === d ? '#1d4ed8' : '#334155',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      +{d} ngày
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Nhập số ngày (1 - 60)"
+                  value={extendDays}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/\D/g, '');
+                    if (raw === '') {
+                      setExtendDays('');
+                      return;
+                    }
+                    const num = Math.min(60, Number(raw));
+                    setExtendDays(String(num));
+                  }}
+                  onBlur={() => {
+                    if (!extendDays || Number(extendDays) < 1) setExtendDays('1');
+                  }}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13.5px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '10px',
+                  padding: '12px 14px',
+                  marginBottom: '14px',
+                  fontSize: '13px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Ngày trả hiện tại:</span>
+                  <strong>{currentEnd.toLocaleDateString('vi-VN')}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748b' }}>Ngày trả mới dự kiến:</span>
+                  <strong style={{ color: '#1d4ed8' }}>{previewEnd.toLocaleDateString('vi-VN')}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px dashed #cbd5e1' }}>
+                  <span style={{ color: '#64748b' }}>Phí phát sinh ({safeDays} ngày × {dailyRate.toLocaleString('vi-VN')}đ):</span>
+                  <strong style={{ color: '#dc2626', fontSize: '14.5px' }}>+{estimatedExtraFee.toLocaleString('vi-VN')}đ</strong>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
+                  Ghi chú cho cửa hàng (tùy chọn)
+                </label>
+                <textarea
+                  rows={2}
+                  value={extendNote}
+                  onChange={(e) => setExtendNote(e.target.value)}
+                  placeholder="VD: Mình muốn đi thêm 2 ngày nữa, sẽ thanh toán khi trả xe..."
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => setExtendModalBooking(null)}
+                  style={{ padding: '9px 16px', borderRadius: '9px', border: '1px solid #e2e8f0', background: '#fff', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={extendRequestMutation.isPending}
+                  style={{ padding: '9px 18px', borderRadius: '9px', border: 'none', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  {extendRequestMutation.isPending ? 'Đang gửi...' : 'Gửi yêu cầu gia hạn'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* Lightbox Modal for Customer Portal */}
       {chatLightboxImage && (

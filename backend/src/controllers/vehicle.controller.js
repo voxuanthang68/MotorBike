@@ -249,3 +249,233 @@ exports.updateStatus = async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
+
+// ====== REAL-TIME VEHICLE GPS TRACKING & GEOFENCING ======
+const HQ_LAT = 16.0678;
+const HQ_LNG = 108.2208;
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
+}
+
+function resolveZoneStatus(distanceKm) {
+  if (distanceKm <= 18) return 'in_city';
+  if (distanceKm <= 55) return 'touring_zone';
+  return 'out_of_bounds';
+}
+
+const DANANG_GPS_SPOTS = [
+  { lat: 16.0611, lng: 108.2275, label: 'Cầu Rồng, Hải Châu, Đà Nẵng', speed: 28 },
+  { lat: 16.0595, lng: 108.2468, label: 'Bãi biển Mỹ Khê, Sơn Trà, Đà Nẵng', speed: 34 },
+  { lat: 16.1003, lng: 108.2775, label: 'Chùa Linh Ứng, Bán đảo Sơn Trà', speed: 22 },
+  { lat: 16.1886, lng: 108.1304, label: 'Đỉnh Đèo Hải Vân (Cung đường phượt)', speed: 38 },
+  { lat: 15.8801, lng: 108.3380, label: 'Phố cổ Hội An, Quảng Nam', speed: 30 },
+  { lat: 16.0544, lng: 108.2022, label: 'Sân bay Quốc tế Đà Nẵng', speed: 18 },
+  { lat: 16.0678, lng: 108.2208, label: 'Cửa hàng XTBike 128 Bạch Đằng', speed: 0 },
+];
+
+// @GET /api/vehicles/gps/live - Real-time fleet GPS telemetry + active booking info
+exports.getLiveGps = async (req, res) => {
+  try {
+    const vehicles = await Vehicle.find({ isActive: { $ne: false } })
+      .select('name brand licensePlate type status location mainImage odometer gps')
+      .sort({ status: 1, name: 1 })
+      .lean();
+
+    const activeBookings = await Booking.find({ status: { $in: ['active', 'confirmed'] } })
+      .populate('customer', 'fullName phone documentType nationality hotelAddress')
+      .select('vehicle bookingCode customer status startDate endDate customerOrigin tripScope')
+      .lean();
+
+    const bookingByVehicle = new Map();
+    for (const b of activeBookings) {
+      const vid = String(b.vehicle);
+      if (!bookingByVehicle.has(vid) || b.status === 'active') {
+        bookingByVehicle.set(vid, b);
+      }
+    }
+
+    const fleet = vehicles.map((v, idx) => {
+      const hasGps = v.gps && Number.isFinite(Number(v.gps.lat)) && Number.isFinite(Number(v.gps.lng));
+      const fallbackSpot = v.status === 'rented'
+        ? DANANG_GPS_SPOTS[idx % (DANANG_GPS_SPOTS.length - 1)]
+        : DANANG_GPS_SPOTS[DANANG_GPS_SPOTS.length - 1];
+      const lat = hasGps ? Number(v.gps.lat) : fallbackSpot.lat;
+      const lng = hasGps ? Number(v.gps.lng) : fallbackSpot.lng;
+      const distanceFromHqKm = haversineKm(HQ_LAT, HQ_LNG, lat, lng);
+      const zoneStatus = v.gps?.zoneStatus || resolveZoneStatus(distanceFromHqKm);
+      return {
+        _id: v._id,
+        name: v.name,
+        brand: v.brand,
+        licensePlate: v.licensePlate,
+        type: v.type,
+        status: v.status,
+        mainImage: v.mainImage,
+        odometer: v.odometer || 0,
+        activeBooking: bookingByVehicle.get(String(v._id)) || null,
+        gps: {
+          lat,
+          lng,
+          speedKmh: hasGps ? Number(v.gps.speedKmh || 0) : (v.status === 'rented' ? fallbackSpot.speed : 0),
+          heading: Number(v.gps?.heading || 0),
+          addressLabel: v.gps?.addressLabel || fallbackSpot.label,
+          zoneStatus,
+          distanceFromHqKm,
+          batteryLevel: Number(v.gps?.batteryLevel ?? 95),
+          engineCutOff: Boolean(v.gps?.engineCutOff),
+          lastUpdated: v.gps?.lastUpdated || new Date(),
+          trackHistory: Array.isArray(v.gps?.trackHistory) ? v.gps.trackHistory.slice(-20) : [],
+        },
+      };
+    });
+
+    res.json({
+      success: true,
+      hq: { lat: HQ_LAT, lng: HQ_LNG, label: 'Trụ sở XTBike - 128 Bạch Đằng, Hải Châu' },
+      data: fleet,
+      updatedAt: new Date(),
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @PUT /api/vehicles/:id/gps - Push GPS coordinate update (IoT tracker / Mobile / Browser GPS)
+exports.updateVehicleGps = async (req, res) => {
+  try {
+    const lat = Number(req.body.lat);
+    const lng = Number(req.body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ success: false, message: 'Tọa độ GPS (lat, lng) không hợp lệ.' });
+    }
+    const speedKmh = Math.max(0, Math.min(200, Number(req.body.speedKmh || 0)));
+    const batteryLevel = req.body.batteryLevel !== undefined
+      ? Math.max(0, Math.min(100, Number(req.body.batteryLevel)))
+      : 95;
+    const distanceFromHqKm = haversineKm(HQ_LAT, HQ_LNG, lat, lng);
+    const zoneStatus = resolveZoneStatus(distanceFromHqKm);
+    const addressLabel = String(req.body.addressLabel || '').trim() ||
+      (zoneStatus === 'in_city'
+        ? `Nội thành Đà Nẵng (cách CH ${distanceFromHqKm} km)`
+        : zoneStatus === 'touring_zone'
+        ? `Khu vực phượt / Đèo Hải Vân – Hội An (cách CH ${distanceFromHqKm} km)`
+        : `⚠️ Ngoài vùng Đà Nẵng – Quảng Nam (cách CH ${distanceFromHqKm} km)`);
+
+    const vehicle = await Vehicle.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          'gps.lat': lat,
+          'gps.lng': lng,
+          'gps.speedKmh': speedKmh,
+          'gps.addressLabel': addressLabel,
+          'gps.zoneStatus': zoneStatus,
+          'gps.distanceFromHqKm': distanceFromHqKm,
+          'gps.batteryLevel': batteryLevel,
+          'gps.lastUpdated': new Date(),
+        },
+        $push: {
+          'gps.trackHistory': {
+            $each: [{ lat, lng, speedKmh, recordedAt: new Date() }],
+            $slice: -30,
+          },
+        },
+      },
+      { new: true }
+    );
+
+    if (!vehicle) return res.status(404).json({ success: false, message: 'Không tìm thấy xe.' });
+    res.json({ success: true, message: 'Đã cập nhật tọa độ GPS phương tiện.', data: vehicle.gps });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @PUT /api/vehicles/:id/gps/immobilize - Remote anti-theft / abandonment engine cut-off
+exports.toggleImmobilizer = async (req, res) => {
+  try {
+    const engineCutOff = Boolean(req.body.engineCutOff);
+    const vehicle = await Vehicle.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          'gps.engineCutOff': engineCutOff,
+          'gps.speedKmh': engineCutOff ? 0 : undefined,
+          'gps.lastUpdated': new Date(),
+        },
+      },
+      { new: true }
+    );
+    if (!vehicle) return res.status(404).json({ success: false, message: 'Không tìm thấy xe.' });
+    res.json({
+      success: true,
+      message: engineCutOff
+        ? `🔒 Đã kích hoạt lệnh ngắt nguồn/khóa máy từ xa cho xe ${vehicle.licensePlate}!`
+        : `🔓 Đã mở khóa nguồn điện từ xa cho xe ${vehicle.licensePlate}!`,
+      data: vehicle.gps,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @POST /api/vehicles/gps/simulate - Simulate live GPS telemetry along real Da Nang routes
+exports.simulateGpsMovement = async (req, res) => {
+  try {
+    const vehicles = await Vehicle.find({ isActive: { $ne: false } });
+    let updatedCount = 0;
+
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      if (v.gps?.engineCutOff) continue;
+
+      const isMoving = v.status === 'rented' || v.status === 'reserved';
+      const spot = isMoving
+        ? DANANG_GPS_SPOTS[Math.floor(Math.random() * (DANANG_GPS_SPOTS.length - 1))]
+        : DANANG_GPS_SPOTS[DANANG_GPS_SPOTS.length - 1];
+      const jitterLat = isMoving ? (Math.random() - 0.5) * 0.008 : 0;
+      const jitterLng = isMoving ? (Math.random() - 0.5) * 0.008 : 0;
+      const lat = Math.round((spot.lat + jitterLat) * 100000) / 100000;
+      const lng = Math.round((spot.lng + jitterLng) * 100000) / 100000;
+      const speedKmh = isMoving ? Math.max(12, Math.round(spot.speed + (Math.random() - 0.5) * 14)) : 0;
+      const distanceFromHqKm = haversineKm(HQ_LAT, HQ_LNG, lat, lng);
+      const zoneStatus = resolveZoneStatus(distanceFromHqKm);
+
+      await Vehicle.findByIdAndUpdate(v._id, {
+        $set: {
+          'gps.lat': lat,
+          'gps.lng': lng,
+          'gps.speedKmh': speedKmh,
+          'gps.addressLabel': spot.label,
+          'gps.zoneStatus': zoneStatus,
+          'gps.distanceFromHqKm': distanceFromHqKm,
+          'gps.batteryLevel': Math.max(45, Number(v.gps?.batteryLevel ?? 96) - (isMoving ? 1 : 0)),
+          'gps.lastUpdated': new Date(),
+        },
+        $push: {
+          'gps.trackHistory': {
+            $each: [{ lat, lng, speedKmh, recordedAt: new Date() }],
+            $slice: -30,
+          },
+        },
+      });
+      updatedCount += 1;
+    }
+
+    res.json({
+      success: true,
+      message: `Đã đồng bộ tín hiệu GPS mới nhất cho ${updatedCount} phương tiện.`,
+      updatedCount,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};

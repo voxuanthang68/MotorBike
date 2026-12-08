@@ -15,6 +15,11 @@ export interface HandoverProtocolPayload {
   fuelLevel: string;
 }
 
+export interface HandoverAccessoryItem {
+  name?: string;
+  price?: number;
+}
+
 interface HandoverProtocolModalProps {
   isOpen: boolean;
   vehiclePlate: string;
@@ -24,6 +29,7 @@ interface HandoverProtocolModalProps {
   initialOdometer?: number;
   initialImages?: string[];
   initialNote?: string;
+  accessories?: Array<HandoverAccessoryItem | string>;
   isSubmitting?: boolean;
   onClose: () => void;
   onConfirm: (payload: HandoverProtocolPayload) => void;
@@ -131,6 +137,16 @@ function SignaturePadBox({
   );
 }
 
+function normalizeAccessories(accessories?: Array<HandoverAccessoryItem | string>): Array<{ name: string; price: number }> {
+  if (!Array.isArray(accessories)) return [];
+  return accessories
+    .map((item) => {
+      if (typeof item === 'string') return { name: item.trim(), price: 0 };
+      return { name: String(item?.name || '').trim(), price: Number(item?.price || 0) };
+    })
+    .filter((item) => item.name.length > 0);
+}
+
 function HandoverProtocolForm({
   vehiclePlate,
   vehicleName,
@@ -138,14 +154,23 @@ function HandoverProtocolForm({
   customerPhone,
   initialOdometer = 0,
   initialImages = [],
-  initialNote = 'Xe sạch sẽ, phanh tốt, xăng đầy vạch, kèm 2 mũ bảo hiểm',
+  initialNote,
+  accessories = [],
   isSubmitting = false,
   onClose,
   onConfirm,
 }: Omit<HandoverProtocolModalProps, 'isOpen'>) {
+  const normalizedAccessories = normalizeAccessories(accessories);
+  const defaultNote =
+    initialNote !== undefined
+      ? initialNote
+      : normalizedAccessories.length > 0
+      ? `Xe sạch sẽ, phanh tốt, xăng đầy vạch. Phụ kiện bàn giao theo đơn: ${normalizedAccessories.map((a) => a.name).join(', ')}`
+      : 'Xe sạch sẽ, phanh tốt, xăng đầy vạch, kèm 2 mũ bảo hiểm tiêu chuẩn';
+
   const [odometer, setOdometer] = useState<number>(() => Number(initialOdometer || 0));
   const [fuelLevel, setFuelLevel] = useState<string>('full');
-  const [note, setNote] = useState<string>(initialNote);
+  const [note, setNote] = useState<string>(defaultNote);
   const [images, setImages] = useState<string[]>(() =>
     Array.isArray(initialImages) ? initialImages.map((u) => resolveMediaUrl(u)).filter(Boolean) : []
   );
@@ -369,8 +394,46 @@ function HandoverProtocolForm({
           </div>
         </div>
 
-        {/* Step C: Handover Note */}
+        {/* Step C: Handover Note & Booked Accessories */}
         <div style={{ marginBottom: '16px' }}>
+          {normalizedAccessories.length > 0 && (
+            <div
+              style={{
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                borderRadius: '6px',
+                padding: '10px 12px',
+                marginBottom: '10px',
+              }}
+            >
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#1d4ed8', marginBottom: '6px' }}>
+                Phụ kiện khách đã chọn lúc đặt xe ({normalizedAccessories.length}):
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {normalizedAccessories.map((acc, i) => (
+                  <span
+                    key={`${acc.name}-${i}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '4px 10px',
+                      borderRadius: '999px',
+                      background: '#ffffff',
+                      border: '1px solid #93c5fd',
+                      color: '#1e3a8a',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    ✓ {acc.name}
+                    {acc.price > 0 ? ` (+${acc.price.toLocaleString('vi-VN')}đ)` : ''}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>
             Tình trạng vỏ xe &amp; phụ kiện bàn giao
           </label>
@@ -439,9 +502,10 @@ function HandoverProtocolForm({
 
 export default function HandoverProtocolModal(props: HandoverProtocolModalProps) {
   if (!props.isOpen) return null;
+  const accKey = normalizeAccessories(props.accessories).map((a) => a.name).join('|');
   return (
     <HandoverProtocolForm
-      key={`${props.vehiclePlate}-${props.customerName}-${props.initialOdometer || 0}`}
+      key={`${props.vehiclePlate}-${props.customerName}-${props.initialOdometer || 0}-${accKey}`}
       vehiclePlate={props.vehiclePlate}
       vehicleName={props.vehicleName}
       customerName={props.customerName}
@@ -449,6 +513,7 @@ export default function HandoverProtocolModal(props: HandoverProtocolModalProps)
       initialOdometer={props.initialOdometer}
       initialImages={props.initialImages}
       initialNote={props.initialNote}
+      accessories={props.accessories}
       isSubmitting={props.isSubmitting}
       onClose={props.onClose}
       onConfirm={props.onConfirm}
