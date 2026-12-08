@@ -369,13 +369,6 @@ CCCD/Hộ chiếu số: ${val(pA.cccd, '………………………')} Cấp ng�
 Địa chỉ tạm trú (nếu có): ${val(pA.tempAddress, '……………………………………………………………')}
 Số điện thoại: ${val(pA.phone, '…………………………………………………………………………')}
 
-(Trường hợp bên thuê là tổ chức thì ghi:
-CÔNG TY ${val(org.companyName, '………………………………………………………………………………………')}
-GCNĐKDN số: ${val(org.regNumber, '……………')}, do Sở Kế hoạch và Đầu tư ${val(org.issuedBy, '………..')} cấp, đăng ký lần đầu ngày ${val(org.firstRegDate, '…………….')} đăng ký thay đổi lần thứ 1 ngày ${val(org.firstChangeDate, '…………………')}
-Địa chỉ trụ sở chính: ${val(org.headAddress, '………………………………………………………………………')}
-Đại diện bởi ông/bà: ${val(org.repName, '…………………………')} Chức vụ: ${val(org.repTitle, '…………………')}
-CCCD/Hộ chiếu số: ${val(org.repCccd, '…………………………')} do ${val(org.repCccdPlace, '…………………')} cấp ngày ${val(org.repCccdDate, '……………')})
-
 BÊN THUÊ (Sau đây gọi tắt là Bên B):
 Ông/bà: ${val(pB.fullName, '………………………………………')} Sinh năm: ${val(pB.birthYear, '…………………')}
 CCCD/Hộ chiếu số: ${val(pB.cccd, '………………………')} Cấp ngày ${val(pB.cccdIssueDate, '………………')} Nơi cấp ${val(pB.cccdIssuePlace, '……………')}
@@ -540,24 +533,6 @@ export default function StandardRentalContractDocument({
         <div>Địa chỉ thường trú: {showVal(pA.permanentAddress, '…………………………………………………………………………')}</div>
         <div>Địa chỉ tạm trú (nếu có): {showVal(pA.tempAddress, '……………………………………………………………')}</div>
         <div>Số điện thoại: {showVal(pA.phone, '…………………………………………………………………………')}</div>
-      </div>
-
-      {/* Organization block (matches Page 1 template verbatim) */}
-      <div style={{ marginBottom: '14px' }}>
-        <div>(Trường hợp bên thuê là tổ chức thì ghi:</div>
-        <div>CÔNG TY {showVal(org.companyName, '………………………………………………………………………………………')}</div>
-        <div>
-          GCNĐKDN số: {showVal(org.regNumber, '……………')}, do Sở Kế hoạch và Đầu tư {showVal(org.issuedBy, '………..')} cấp, đăng ký lần đầu ngày{' '}
-          {showVal(org.firstRegDate, '…………….')} đăng ký thay đổi lần thứ 1 ngày {showVal(org.firstChangeDate, '…………………')}
-        </div>
-        <div>Địa chỉ trụ sở chính: {showVal(org.headAddress, '………………………………………………………………………')}</div>
-        <div>
-          Đại diện bởi ông/bà: {showVal(org.repName, '…………………………')} &nbsp; Chức vụ: {showVal(org.repTitle, '…………………')}
-        </div>
-        <div>
-          CCCD/Hộ chiếu số: {showVal(org.repCccd, '…………………………')} do {showVal(org.repCccdPlace, '…………………')} cấp ngày{' '}
-          {showVal(org.repCccdDate, '……………')})
-        </div>
       </div>
 
       {/* Party B */}

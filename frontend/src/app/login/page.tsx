@@ -73,7 +73,7 @@ export default function LoginPage() {
       <div
         style={{
           position: 'relative',
-          background: `linear-gradient(135deg, rgba(0, 191, 165, 0.88) 0%, rgba(13, 148, 136, 0.92) 100%), url('https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=1400&auto=format&fit=crop&q=80') center/cover no-repeat`,
+          background: `linear-gradient(135deg, rgba(0, 191, 165, 0.82) 0%, rgba(13, 148, 136, 0.88) 100%), url('https://images.unsplash.com/photo-1558981403-c5f9899a28bc?w=1400&auto=format&fit=crop&q=80') center/cover no-repeat`,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
@@ -114,7 +114,7 @@ export default function LoginPage() {
               fontWeight: 400,
             }}
           >
-            Đặt xe nhanh chóng, giá minh bạch, đa dạng lựa chọn xe tự lái và có tài xế cho du lịch & công tác.
+            Đặt xe máy nhanh chóng, giá minh bạch, đa dạng lựa chọn xe tay ga, xe số, xe côn tay và xe điện cho du lịch &amp; công tác tại Đà Nẵng.
           </p>
         </div>
 
